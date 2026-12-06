@@ -1,0 +1,18 @@
+{
+  "name": "GPD TDP Fan",
+  "author": "날으는구퓌",
+  "flags": [
+    "root"
+  ],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "fan",
+      "tdp",
+      "gpd",
+      "root"
+    ],
+    "description": "GPD 기기용 TDP 설정·전력 모니터링과 팬 커브 제어 (HHD 팬 알고리즘, SimpleDeckyTDP 방식 TDP). GPD Win Mini 대응.",
+    "image": "https://opengraph.githubassets.com/1/hhd-dev/hhd"
+  }
+}

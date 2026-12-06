@@ -1,0 +1,24 @@
+GPD TDP Fan - Decky plugin (unofficial)
+Distributed as a whole under the GNU Lesser General Public License version 3
+(LICENSE-LGPL-3.0, which supplements LICENSE-GPL-3.0).
+
+Third-party code and assets:
+- Handheld Daemon (hhd-dev/hhd), LGPL-2.1-or-later.
+  py_modules/gpd_tdp_fan/alg.py is copied unchanged; the "step" fan logic in controller.py
+  and parts of hw.py are derived from it. Used here under LGPL-3.0 as permitted by
+  "or later". Original license text: LICENSE.
+- RyzenAdj (FlyGoat/RyzenAdj), LGPL-3.0 (SPDX "LGPL", LICENSE file is version 3).
+  py_modules/gpd_tdp_fan/smu.py is a Python port of its SMU mailbox code
+  (lib/nb_smu_ops.c, lib/linux/osdep_linux_mem.c, lib/api.c, lib/cpuid.c).
+  Changes: Python rewrite, only the "set limit" path, response timeout added.
+- SimpleDeckyTDP (aarron-lee/SimpleDeckyTDP), BSD-3-Clause.
+  Approach for applying TDP was followed (same value for stapm/fast/slow, periodic re-apply,
+  CPU boost via cpufreq policy, EPP/governor/SMT/GPU level and OD clock interfaces).
+  No source files were copied.
+- decky-plugin-template (SteamDeckHomebrew), BSD-3-Clause: build configuration.
+  License text: LICENSE-decky-plugin-template.
+- Font Awesome Free "fan" icon via react-icons (MIT), icon licensed CC BY 4.0
+  (https://fontawesome.com/license/free). Bundled in dist/index.js.
+
+This project is not affiliated with or endorsed by GPD (Shenzhen GPD Technology Co., Ltd.),
+Valve, the Handheld Daemon, RyzenAdj or SimpleDeckyTDP projects.
