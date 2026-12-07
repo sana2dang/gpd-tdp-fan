@@ -72,7 +72,7 @@ interface Options {
   ov_time: boolean;
   ov_bat: boolean;
   ov_rem: boolean;
-  overlay_position: string;
+  ov_order: string[];
 }
 interface Settings {
   scope: Scope;
@@ -165,10 +165,13 @@ const captureStart = callable<[kind: CaptureKind], void>("hotkey_capture_start")
 const capturePoll = callable<[], CapturePoll>("hotkey_capture_poll");
 const captureStop = callable<[], void>("hotkey_capture_stop");
 interface ChangeEntry { version: string; notes: string; published: string; url: string }
-interface UpdateInfo { current: string; latest?: string | null; available?: boolean; notes?: string; html_url?: string; error?: string | null; checked_at?: number; updating?: boolean; repo?: string; changelog?: ChangeEntry[]; current_notes?: ChangeEntry | null }
+interface UpdateInfo { current: string; latest?: string | null; available?: boolean; notes?: string; html_url?: string; error?: string | null; checked_at?: number; updating?: boolean; repo?: string; changelog?: ChangeEntry[]; current_notes?: ChangeEntry | null;
+  stage?: { stage?: string; done?: number; total?: number; version?: string; error?: string }; just_updated_from?: string }
 const getUpdate = callable<[], UpdateInfo>("get_update");
 const checkUpdate = callable<[], UpdateInfo>("check_update");
 const installUpdate = callable<[], { ok: boolean; error: string | null; version?: string }>("install_update");
+const setOverlayOrder = callable<[order: string[]], Settings>("set_overlay_order");
+const ackUpdated = callable<[], void>("ack_updated");
 const setOption = callable<[key: keyof Options, value: boolean | number | string], Settings>("set_option");
 
 // ---------------- labels ----------------
@@ -666,18 +669,50 @@ const OV_ITEMS: { key: keyof Options; label: string }[] = [
   { key: "ov_bat", label: "배터리" },
   { key: "ov_rem", label: "남은 시간" },
 ];
-const OV_POSITIONS = [
-  { data: "top-left", label: "왼쪽 위 (기본)" },
-  { data: "top-center", label: "위 가운데" },
-  { data: "top-right", label: "오른쪽 위" },
-  { data: "middle-left", label: "왼쪽 가운데" },
-  { data: "middle-right", label: "오른쪽 가운데" },
-  { data: "bottom-left", label: "왼쪽 아래" },
-  { data: "bottom-center", label: "아래 가운데" },
-  { data: "bottom-right", label: "오른쪽 아래" },
-];
 
 /** 3x2 grid of item switches + a preview of the overlay line. */
+const ITEM_NAME: Record<string, string> = Object.fromEntries(OV_ITEMS.map((it) => [String(it.key).slice(3), it.label]));
+const DEFAULT_ORDER = ["tdp", "soc", "fan", "temp", "time", "bat", "rem"];
+const fullOrder = (opt: Options) => {
+  const o = (opt.ov_order ?? []).filter((k) => DEFAULT_ORDER.includes(k));
+  return [...new Set([...o, ...DEFAULT_ORDER])];
+};
+
+/** Reorder the enabled overlay items: one row per item with ▲ / ▼. */
+function OverlayOrder({ opt, onChange }: { opt: Options; onChange: (order: string[]) => void }) {
+  const order = fullOrder(opt);
+  const shown = order.filter((k) => opt[`ov_${k}` as keyof Options]);
+  if (shown.length < 2) return null;
+  const move = (k: string, dir: -1 | 1) => {
+    const i = shown.indexOf(k), j = i + dir;
+    if (j < 0 || j >= shown.length) return;
+    // swap the two shown items inside the full order (hidden items keep their place)
+    const a = order.indexOf(shown[i]), b = order.indexOf(shown[j]);
+    const next = [...order];
+    [next[a], next[b]] = [next[b], next[a]];
+    onChange(next);
+  };
+  const small: React.CSSProperties = { minWidth: 0, width: 40, padding: "2px 0", fontSize: 13 };
+  return (
+    <div style={{ width: "100%" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "4px 0" }}>
+        <span style={{ fontSize: 12, color: "#8b929a" }}>표시 순서 (위 → 왼쪽부터)</span>
+      </div>
+      {shown.map((k, i) => (
+        <Focusable key={k} flow-children="horizontal" style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 3 }}>
+          <span style={{ width: 18, fontSize: 12, color: "#8b929a", textAlign: "right" }}>{i + 1}</span>
+          <span style={{ flex: 1, fontSize: 14 }}>{ITEM_NAME[k]}</span>
+          <DialogButton style={{ ...small, opacity: i === 0 ? 0.35 : 1 }} disabled={i === 0} onClick={() => move(k, -1)}>▲</DialogButton>
+          <DialogButton style={{ ...small, opacity: i === shown.length - 1 ? 0.35 : 1 }} disabled={i === shown.length - 1} onClick={() => move(k, 1)}>▼</DialogButton>
+        </Focusable>
+      ))}
+      <Focusable flow-children="horizontal" style={{ display: "flex", justifyContent: "flex-end", marginTop: 2 }}>
+        <DialogButton style={{ minWidth: 0, width: "auto", padding: "3px 10px", fontSize: 12 }} onClick={() => onChange(DEFAULT_ORDER)}>기본 순서로</DialogButton>
+      </Focusable>
+    </div>
+  );
+}
+
 function OverlayItems({ opt, st, onToggle }: { opt: Options; st: Status | null; onToggle: (k: keyof Options, v: boolean) => void }) {
   const t = st?.tdp;
   const temp = st?.t_junction ?? st?.t_edge;
@@ -686,15 +721,16 @@ function OverlayItems({ opt, st, onToggle }: { opt: Options; st: Status | null; 
   const ic = opt.overlay_icons;
   // icons here only approximate MangoHud's ForkAwesome glyphs
   const lbl = (text: string, icon: string) => (ic ? icon : text + " ");
-  const preview = [
-    opt.ov_tdp && `${lbl("TDP", "⚡")}${t?.enabled ? (t.error ? "ERR" : t.applied != null ? `${t.applied}W` : "-") : "auto"}`,
-    opt.ov_soc && `${lbl("SoC", "▣")}${t?.soc_w != null ? t.soc_w.toFixed(1) + "W" : "-"}`,
-    opt.ov_fan && `${lbl("FAN", "❄")}${fan}`,
-    opt.ov_temp && `${lbl("TEMP", "🌡")}${temp != null ? temp.toFixed(0) + (ic ? "°" : "°C") : "-"}`,
-    opt.ov_time && `${ic ? "🕘" : ""}${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
-    opt.ov_bat && `${lbl("BAT", "🔋")}…%`,
-    opt.ov_rem && `${lbl("LEFT", "⌛")}${st?.tdp?.bat_w && st.tdp.bat_w > 0.1 ? "…" : "AC"}`,
-  ].filter(Boolean).join(ic ? " " : "  ");
+  const parts: Record<string, string> = {
+    tdp: `${lbl("TDP", "⚡")}${t?.enabled ? (t.error ? "ERR" : t.applied != null ? `${t.applied}W` : "-") : "auto"}`,
+    soc: `${lbl("SoC", "▣")}${t?.soc_w != null ? t.soc_w.toFixed(1) + "W" : "-"}`,
+    fan: `${lbl("FAN", "❄")}${fan}`,
+    temp: `${lbl("TEMP", "🌡")}${temp != null ? temp.toFixed(0) + (ic ? "°" : "°C") : "-"}`,
+    time: `${ic ? "🕘" : ""}${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+    bat: `${lbl("BAT", "🔋")}…%`,
+    rem: `${lbl("LEFT", "⌛")}${st?.tdp?.bat_w && st.tdp.bat_w > 0.1 ? "…" : "AC"}`,
+  };
+  const preview = fullOrder(opt).filter((k) => opt[`ov_${k}` as keyof Options]).map((k) => parts[k]).join(ic ? " " : "  ");
   const rows = [OV_ITEMS.slice(0, 4), OV_ITEMS.slice(4)];
   return (
     <div style={{ width: "100%" }}>
@@ -815,6 +851,65 @@ function ChangeList({ entries }: { entries: ChangeEntry[] }) {
   );
 }
 
+const STAGE_TEXT: Record<string, string> = {
+  download: "내려받는 중",
+  verify: "파일 확인 중 (해시·버전)",
+  install: "설치 중",
+  restart: "설치 완료 · Decky 다시 시작 중",
+};
+
+/** Progress popup: runs the install and shows each step; cannot be dismissed while running. */
+function UpdateProgressModal({ version, closeModal, onFail }: { version: string; closeModal?: () => void; onFail: (e: string) => void }) {
+  const [stage, setStage] = useState<{ stage?: string; done?: number; total?: number; error?: string }>({ stage: "download" });
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const id = window.setInterval(async () => {
+      try { const u = await getUpdate(); if (alive && u.stage?.stage) setStage(u.stage); } catch {}
+    }, 250);
+    installUpdate().then((r) => {
+      if (!alive) return;
+      if (!r.ok) { setError(r.error ?? "알 수 없는 오류"); onFail(r.error ?? ""); window.clearInterval(id); }
+      else setStage({ stage: "restart" });
+    }).catch((e) => { if (alive) { setError(String(e)); window.clearInterval(id); } });
+    return () => { alive = false; window.clearInterval(id); };
+  }, []);
+  const steps = ["download", "verify", "install", "restart"];
+  const cur = steps.indexOf(stage.stage ?? "download");
+  const pct = stage.stage === "download" && stage.total ? Math.min(100, Math.round(((stage.done ?? 0) / stage.total) * 100)) : null;
+  const done = !!error;
+  return (
+    <ModalRoot bHideCloseIcon bDisableBackgroundDismiss onCancel={done ? closeModal : () => {}} closeModal={done ? closeModal : undefined}>
+      <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 12 }}>v{version} 업데이트 중…</div>
+      {steps.map((s, i) => {
+        const state = error && i === cur ? "err" : i < cur ? "ok" : i === cur ? "now" : "todo";
+        return (
+          <div key={s} style={{ display: "flex", gap: 10, alignItems: "center", padding: "5px 0", fontSize: 15,
+            color: state === "todo" ? "#6b737d" : state === "err" ? "#ff7b72" : "#fff" }}>
+            <span style={{ width: 20, textAlign: "center" }}>{state === "ok" ? "✓" : state === "now" ? "●" : state === "err" ? "✕" : "○"}</span>
+            <span>{STAGE_TEXT[s]}{state === "now" && s === "download" && pct != null ? ` ${pct}%` : state === "now" ? "…" : ""}</span>
+          </div>
+        );
+      })}
+      {pct != null && cur === 0 && (
+        <div style={{ height: 6, background: "rgba(255,255,255,0.1)", borderRadius: 3, margin: "8px 0", overflow: "hidden" }}>
+          <div style={{ width: `${pct}%`, height: "100%", background: "#1a9fff" }} />
+        </div>
+      )}
+      <div style={{ fontSize: 13, marginTop: 12, color: error ? "#ff7b72" : "#b8bcbf" }}>
+        {error ? `업데이트 실패: ${error} (기존 버전은 그대로 유지됩니다)`
+          : stage.stage === "restart" ? "곧 Steam 화면이 다시 불러와집니다. 끝나면 메뉴를 다시 열어 주세요."
+          : "창을 닫지 말고 잠시 기다려 주세요. 끝나면 Decky가 다시 시작되어 Steam 화면이 몇 초간 다시 불러와집니다."}
+      </div>
+      {done && (
+        <Focusable style={{ marginTop: 12 }}>
+          <DialogButton onClick={() => closeModal?.()}>닫기</DialogButton>
+        </Focusable>
+      )}
+    </ModalRoot>
+  );
+}
+
 function UpdateSection({ opt, upd, setUpd, toggle }: { opt: Options; upd: UpdateInfo | null; setUpd: (u: UpdateInfo) => void; toggle: (k: keyof Options, v: boolean) => void }) {
   const [busy, setBusy] = useState<"" | "check" | "install">("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -822,11 +917,9 @@ function UpdateSection({ opt, upd, setUpd, toggle }: { opt: Options; upd: Update
     setBusy("check"); setMsg(null);
     try { setUpd(await checkUpdate()); } finally { setBusy(""); }
   };
-  const doInstall = async () => {
-    setBusy("install"); setMsg("내려받는 중…");
-    const r = await installUpdate();
-    if (r.ok) setMsg(`v${r.version} 설치 완료. Decky를 다시 시작합니다…`);
-    else { setMsg(`⚠ ${r.error}`); setBusy(""); }
+  const doInstall = () => {
+    setBusy("install");
+    showModal(<UpdateProgressModal version={upd?.latest ?? ""} onFail={(e) => { setMsg(`⚠ ${e}`); setBusy(""); }} />);
   };
   const newEntries = upd?.changelog?.length ? upd.changelog
     : upd?.available ? [{ version: upd.latest ?? "", notes: upd.notes ?? "", published: "", url: "" }] : [];
@@ -834,7 +927,10 @@ function UpdateSection({ opt, upd, setUpd, toggle }: { opt: Options; upd: Update
     <ConfirmModal strTitle={`v${upd?.latest}로 업데이트`} strOKButtonText="업데이트" strCancelButtonText="취소"
       strDescription={
         <div style={{ fontSize: 13 }}>
-          <div style={{ marginBottom: 8 }}>현재 v{upd?.current} → 새 버전 v{upd?.latest}. 설정은 그대로 유지되고, 설치 후 Decky가 다시 시작됩니다.</div>
+          <div style={{ marginBottom: 6 }}>현재 v{upd?.current} → 새 버전 v{upd?.latest}. 설정은 그대로 유지됩니다.</div>
+          <div style={{ marginBottom: 10, padding: "6px 8px", borderRadius: 4, background: "rgba(255,180,84,0.15)", color: "#ffcf8a" }}>
+            ⚠ 설치가 끝나면 Decky(플러그인 로더)가 다시 시작되어 <b>Steam 화면이 몇 초간 다시 불러와집니다</b>. 게임 중이라면 저장한 뒤 진행하세요.
+          </div>
           <ChangeList entries={newEntries} />
         </div> as any
       }
@@ -944,8 +1040,7 @@ function SettingsTab({ s, st, setS, upd, setUpd }: { s: Settings; st: Status | n
             <OverlayItems opt={opt} st={st} onToggle={(k, v) => toggle(k, v)} />
           </PanelSectionRow>
           <PanelSectionRow>
-            <DropdownItem label="오버레이 위치" rgOptions={OV_POSITIONS} selectedOption={opt.overlay_position}
-              onChange={async (o) => setS(await setOption("overlay_position", o.data))} />
+            <OverlayOrder opt={opt} onChange={async (order) => setS(await setOverlayOrder(order))} />
           </PanelSectionRow>
           <PanelSectionRow>
             <ToggleField label="아이콘으로 짧게" description="TDP·FAN 같은 글자 대신 아이콘(⚡ ❄ 🌡 🔋 등)을 써서 줄 길이를 약 40% 줄입니다."
@@ -1152,8 +1247,19 @@ const onUpdate = (u: { current: string; latest: string }) => {
   toaster.toast({ title: `GPD TDP Fan v${u.latest} 업데이트`, body: "··· → GPD TDP·팬 제어 → 설정 탭에서 설치할 수 있습니다.", duration: 6000, icon: <FaFan /> });
 };
 
+const announceUpdated = async () => {
+  try {
+    const u = await getUpdate();
+    if (u.just_updated_from) {
+      toaster.toast({ title: `GPD TDP Fan v${u.current} 업데이트 완료`, body: `v${u.just_updated_from} → v${u.current} · 설정 탭에서 변경 내용을 볼 수 있습니다.`, duration: 6000, icon: <FaFan /> });
+      await ackUpdated();
+    }
+  } catch {}
+};
+
 export default definePlugin(() => {
   pushRunningGame();
+  window.setTimeout(announceUpdated, 3000);
   addEventListener("tdp_hotkey", onHotkey);
   addEventListener("update_available", onUpdate);
   let reg: { unregister: () => void } | undefined;

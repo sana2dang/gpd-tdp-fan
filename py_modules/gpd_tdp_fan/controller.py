@@ -86,7 +86,7 @@ DEFAULT_SETTINGS = {
     "ov_time": False,
     "ov_bat": False,
     "ov_rem": False,
-    "overlay_position": overlay_mod.DEFAULT_POSITION,
+    "ov_order": list(overlay_mod.ITEM_KEYS),   # display order of the overlay items
     # controller combo -> TDP +/-
     "hotkey": True,
     "hotkey_mods": list(hotkey_mod.DEFAULT_MODS),
@@ -110,10 +110,9 @@ BOOL_OPTIONS = ("failsafe", "stall_check", "watchdog", "early_boot", "keep_on_sh
                 "hotkey", "hotkey_toast", "update_check")
 OVERLAY_ITEM_OPTIONS = tuple("ov_" + k for k in overlay_mod.ITEM_KEYS)
 BOOL_OPTIONS = BOOL_OPTIONS + OVERLAY_ITEM_OPTIONS
-OVERLAY_OPTIONS = ("overlay", "overlay_lv1", "overlay_lv2", "overlay_lv3", "overlay_large",
-                   "overlay_position") + OVERLAY_ITEM_OPTIONS
-CHOICE_OPTIONS: dict = {"overlay_position": overlay_mod.POSITIONS}
-HOTKEY_KEYS = ("hotkey_mods", "hotkey_inc", "hotkey_dec")
+OVERLAY_OPTIONS = ("overlay", "overlay_lv1", "overlay_lv2", "overlay_lv3", "overlay_large") + OVERLAY_ITEM_OPTIONS
+CHOICE_OPTIONS: dict = {}
+HOTKEY_KEYS = ("hotkey_mods", "hotkey_inc", "hotkey_dec", "ov_order")
 
 REASSERT_T = 2.0        # re-check pwm_enable (e.g. after suspend/resume, or HHD)
 ERROR_BACKOFF_T = 5.0
@@ -249,6 +248,7 @@ def _sanitize_settings(raw) -> dict:
     for k, choices in CHOICE_OPTIONS.items():
         if raw.get(k) in choices:
             s[k] = raw[k]
+    s["ov_order"] = overlay_mod.normalize_order(raw.get("ov_order"))
     mods, inc, dec = raw.get("hotkey_mods"), raw.get("hotkey_inc"), raw.get("hotkey_dec")
     if isinstance(mods, list) and not hotkey_mod.validate(mods, inc, dec):
         s["hotkey_mods"], s["hotkey_inc"], s["hotkey_dec"] = hotkey_mod.sort_buttons(mods), inc, dec
@@ -994,7 +994,7 @@ class FanController:
     def overlay_sync(self) -> dict:
         levels = self.overlay_levels()
         res = overlay_mod.sync(self.home, levels, bool(self.settings.get("overlay_large", True)),
-                               self.overlay_items(), self.settings.get("overlay_position", overlay_mod.DEFAULT_POSITION))
+                               self.overlay_items())
         if not res["ok"]:
             logger.error("Overlay presets.conf: %s", res["error"])
         elif res["skipped"]:
@@ -1007,8 +1007,17 @@ class FanController:
         return res
 
     def overlay_items(self) -> list:
-        items = [k for k in overlay_mod.ITEM_KEYS if self.settings.get("ov_" + k)]
-        return items or list(overlay_mod.DEFAULT_ITEMS)
+        """Enabled items in the user's display order."""
+        order = overlay_mod.normalize_order(self.settings.get("ov_order"))
+        items = [k for k in order if self.settings.get("ov_" + k)]
+        return items or [k for k in order if k in overlay_mod.DEFAULT_ITEMS]
+
+    def set_overlay_order(self, order) -> list:
+        self.settings["ov_order"] = overlay_mod.normalize_order(order)
+        self._save_now()
+        if self.settings.get("overlay"):
+            self.overlay_sync()     # level 3 rows follow the order too
+        return self.settings["ov_order"]
 
     def _overlay_tick(self):
         if not self.settings.get("overlay"):

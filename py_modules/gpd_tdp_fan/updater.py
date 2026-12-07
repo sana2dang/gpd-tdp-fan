@@ -162,7 +162,7 @@ class UpdateError(Exception):
     pass
 
 
-def download(asset: dict, dest: str, opener=None) -> str:
+def download(asset: dict, dest: str, opener=None, progress=None) -> str:
     if not asset or not asset.get("url"):
         raise UpdateError("다운로드할 파일이 없습니다")
     if asset.get("size", 0) > MAX_ZIP:
@@ -179,6 +179,8 @@ def download(asset: dict, dest: str, opener=None) -> str:
                 raise UpdateError("파일이 너무 큽니다")
             h.update(chunk)
             f.write(chunk)
+            if progress:
+                progress("download", total, asset.get("size") or 0)
     if asset.get("sha256") and h.hexdigest() != asset["sha256"]:
         raise UpdateError("파일 해시가 맞지 않습니다 (손상되었거나 변조됨)")
     return dest
@@ -259,12 +261,17 @@ def restart_decky():
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def install(info: dict, plugin_dir: str, opener=None, restart=True) -> dict:
-    """Download + verify + swap + restart. Returns {"ok", "error", "version"}."""
+def install(info: dict, plugin_dir: str, opener=None, restart=True, progress=None) -> dict:
+    """Download + verify + swap (+ restart). Returns {"ok", "error", "version"}.
+    progress(stage, done, total) is called with stage in download / verify / install."""
     tmp = tempfile.mkdtemp(prefix="gpd-tdp-fan-update-")
+    step = progress or (lambda *a: None)
     try:
-        path = download(info.get("asset"), os.path.join(tmp, "update.zip"), opener)
+        step("download", 0, (info.get("asset") or {}).get("size") or 0)
+        path = download(info.get("asset"), os.path.join(tmp, "update.zip"), opener, progress)
+        step("verify", 0, 0)
         top = verify_zip(path, info["version"])
+        step("install", 0, 0)
         swap_in(path, top, plugin_dir)
     except UpdateError as e:
         return {"ok": False, "error": str(e), "version": info.get("version")}

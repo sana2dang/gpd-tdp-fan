@@ -27,9 +27,7 @@ ITEMS = (("tdp", "TDP"), ("soc", "SoC"), ("fan", "FAN"), ("temp", "TEMP"), ("tim
 ITEM_KEYS = tuple(k for k, _ in ITEMS)
 LABELS = dict(ITEMS)
 DEFAULT_ITEMS = ("tdp", "fan")
-POSITIONS = ("top-left", "top-center", "top-right", "middle-left", "middle-right",
-             "bottom-left", "bottom-center", "bottom-right")
-DEFAULT_POSITION = "top-left"
+
 
 
 def item_file(key: str, run_dir: str = RUN_DIR) -> str:
@@ -37,18 +35,18 @@ def item_file(key: str, run_dir: str = RUN_DIR) -> str:
 
 
 def _order(items) -> list:
-    return [k for k in ITEM_KEYS if k in set(items or ())]
+    """Valid item keys in the given (user-chosen) order, without duplicates."""
+    return [k for k in dict.fromkeys(items or ()) if k in LABELS]
 
 
-def level_lines(lv: int, items, position: str = DEFAULT_POSITION) -> list:
-    """presets.conf body for one level."""
-    body = _level_body(lv, items)
-    if body and position in POSITIONS and position != DEFAULT_POSITION:
-        body.append("position=" + position)
-    return body
+def normalize_order(order) -> list:
+    """A full permutation of ITEM_KEYS: the user's order first, missing keys appended."""
+    seen = _order(order if isinstance(order, (list, tuple)) else ())
+    return seen + [k for k in ITEM_KEYS if k not in seen]
 
 
-def _level_body(lv: int, items) -> list:
+def level_lines(lv: int, items) -> list:
+    """presets.conf body for one level (items in display order)."""
     items = _order(items) or list(DEFAULT_ITEMS)
     if lv == 1:
         # MangoHud's fps_only window is sized to the FPS digits, so level 1 is redefined
@@ -301,7 +299,7 @@ def _user_levels(text: str) -> set:
     return {int(m.group(1)) for m in (HEADER_RE.match(l) for l in text.splitlines()) if m}
 
 
-def build(text: str, levels, large: bool = True, items=DEFAULT_ITEMS, position: str = DEFAULT_POSITION) -> tuple:
+def build(text: str, levels, large: bool = True, items=DEFAULT_ITEMS) -> tuple:
     """Return (new_text, applied_levels, skipped_levels)."""
     base = _strip_ours(text).rstrip()
     taken = _user_levels(base)
@@ -309,7 +307,7 @@ def build(text: str, levels, large: bool = True, items=DEFAULT_ITEMS, position: 
     skipped = [lv for lv in sorted(levels) if lv in taken]
     parts = [base] if base.strip() else []
     for lv in applied:
-        body = level_lines(lv, items, position) + ([LARGE_FONT] if large else [])
+        body = level_lines(lv, items) + ([LARGE_FONT] if large else [])
         parts.append("\n".join([BEGIN, f"[preset {lv}]"] + body + [END]))
     new = "\n\n".join(parts)
     return (new + "\n" if new else ""), applied, skipped
@@ -331,7 +329,7 @@ def _chown(path: str, owner):
             pass
 
 
-def sync(home: str, levels, large: bool = True, items=DEFAULT_ITEMS, position: str = DEFAULT_POSITION) -> dict:
+def sync(home: str, levels, large: bool = True, items=DEFAULT_ITEMS) -> dict:
     """Install (levels non-empty) or remove (levels empty) our overlay rows.
 
     Returns {"ok", "applied", "skipped", "error", "path"}.
@@ -347,7 +345,7 @@ def sync(home: str, levels, large: bool = True, items=DEFAULT_ITEMS, position: s
         old = ""
     except OSError as e:
         return {**res, "ok": False, "error": str(e)}
-    new, applied, skipped = build(old, levels or [], large, items, position)
+    new, applied, skipped = build(old, levels or [], large, items)
     res["applied"], res["skipped"] = applied, skipped
     if new == old:
         return res

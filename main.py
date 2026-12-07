@@ -32,6 +32,9 @@ class Plugin:
     update: dict = {}
     update_notified: str = ""
     updating: bool = False
+    stage: dict = {}
+    just_updated: str = ""     # previous version when this start follows an update
+    RESTART_DELAY = 2.0        # s: let the UI show "restarting" before Decky goes away
     early_error: str = None
     legacy_plugin: list = []
 
@@ -101,6 +104,7 @@ class Plugin:
         Plugin.hk = hotkey.HotkeyListener(hk_cfg, hk_step)
         Plugin.hk_task = asyncio.get_event_loop().create_task(Plugin.hk.run())
         Plugin.upd_task = asyncio.get_event_loop().create_task(Plugin._update_loop())
+        Plugin._note_version()
         decky.logger.info("GPD TDP Fan plugin started")
 
     async def _unload(self):
@@ -250,13 +254,38 @@ class Plugin:
             await asyncio.sleep(Plugin.UPDATE_INTERVAL)
 
     @staticmethod
+    def _note_version():
+        """Remember the running version; flag when it differs from the last run (= just updated)."""
+        path = os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "last_version")
+        cur = Plugin._version()
+        try:
+            with open(path) as f:
+                prev = f.read().strip()
+        except OSError:
+            prev = ""
+        if prev and prev != cur and updater.newer(cur, prev):
+            Plugin.just_updated = prev
+            decky.logger.info("Updated %s -> %s", prev, cur)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(cur)
+        except OSError:
+            pass
+
+    @staticmethod
     def _update_view() -> dict:
         u = dict(Plugin.update or {})
         u.pop("info", None)
         u.setdefault("current", Plugin._version())
         u["updating"] = Plugin.updating
+        u["stage"] = dict(Plugin.stage)
+        u["just_updated_from"] = Plugin.just_updated
         u["repo"] = updater.REPO
         return u
+
+    async def ack_updated(self):
+        Plugin.just_updated = ""
 
     async def get_update(self):
         return Plugin._update_view()
@@ -275,17 +304,29 @@ class Plugin:
         if Plugin.updating:
             return {"ok": False, "error": "이미 업데이트 중입니다"}
         Plugin.updating = True
+        Plugin.stage = {"stage": "download", "done": 0, "total": 0, "version": info["version"]}
         decky.logger.info("Updating %s -> %s", Plugin._version(), info["version"])
+
+        def progress(stage, done, total):
+            Plugin.stage = {"stage": stage, "done": done, "total": total, "version": info["version"]}
+
         try:
             res = await asyncio.get_event_loop().run_in_executor(
-                None, updater.install, info, decky.DECKY_PLUGIN_DIR)
+                None, lambda: updater.install(info, decky.DECKY_PLUGIN_DIR, restart=False, progress=progress))
         finally:
             Plugin.updating = False
         if res["ok"]:
-            decky.logger.info("Update installed, restarting Decky")
+            decky.logger.info("Update installed, restarting Decky in %.0fs", Plugin.RESTART_DELAY)
+            Plugin.stage = {"stage": "restart", "done": 0, "total": 0, "version": info["version"]}
+            asyncio.get_event_loop().call_later(Plugin.RESTART_DELAY, updater.restart_decky)
         else:
             decky.logger.error("Update failed: %s", res["error"])
+            Plugin.stage = {"stage": "error", "error": res["error"], "version": info["version"]}
         return res
+
+    async def set_overlay_order(self, order):
+        Plugin.fan.set_overlay_order(order)
+        return Plugin.fan.get_settings()
 
     # ---- controller hotkey ----
     async def set_hotkey(self, mods, inc, dec):

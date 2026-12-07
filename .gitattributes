@@ -1,0 +1,5 @@
+# Keep LF line endings on every OS (Windows checkouts otherwise show phantom changes)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.zip binary
