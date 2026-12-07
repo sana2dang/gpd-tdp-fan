@@ -34,12 +34,12 @@ check("fan manual", ov.fan_text(True, True, 44.6) == "45%")
 check("fan ec", ov.fan_text(True, False, None) == "auto")
 check("fan none", ov.fan_text(False, False, None) == "-")
 check("fan failsafe", ov.fan_text(True, True, 50, True) == "100%!")
-ALL = {"tdp": "15W", "soc": "14.2W", "fan": "45%", "temp": "72\u00b0C", "time": "21:05", "bat": "83%", "rem": "2:35"}
+ALL = {"tdp": "15W", "soc": "14.2W", "fan": "45%", "temp": "72\u00b0C", "time": "21:05", "bat": "83%", "rem": "2:35", "pwr": "14.2W", "net": "WIFI"}
 check("line canonical", ov.line_text(ALL, ov.ITEM_KEYS)
-      == "TDP  15W  SoC 14.2W  FAN  45%  TEMP 72\u00b0C  21:05  BAT   83%  LEFT  2:35")
+      == "TDP  15W  SoC 14.2W  FAN  45%  TEMP 72\u00b0C  21:05  BAT   83%  LEFT  2:35  PWR 14.2W  WIFI")
 check("line user order", ov.line_text(ALL, ["temp", "tdp", "bat", "fan"]) == "TEMP 72\u00b0C  TDP  15W  BAT   83%  FAN  45%")
 check("dedupe/invalid", ov.line_text(ALL, ["fan", "fan", "bogus", "tdp"]) == "FAN  45%  TDP  15W")
-check("normalize order", ov.normalize_order(["bat", "x", "tdp"]) == ["bat", "tdp", "soc", "fan", "temp", "time", "rem"])
+check("normalize order", ov.normalize_order(["bat", "x", "tdp"]) == ["bat", "tdp", "soc", "fan", "temp", "time", "rem", "pwr", "net"])
 check("normalize bad", ov.normalize_order("nope") == list(ov.ITEM_KEYS))
 L3o = ov.level_lines(3, ["temp", "tdp"])
 check("lv3 follows order", [l for l in L3o if l.startswith("custom_text")] == ["custom_text=TEMP", "custom_text=TDP"])
@@ -50,13 +50,15 @@ L1, L2, L3 = (ov.level_lines(i, ov.ITEM_KEYS) for i in (1, 2, 3))
 check("ascii only", all(ord(c) < 128 for c in "".join(L1 + L2 + L3)))
 check("lv1 not fps_only", "horizontal" in L1 and not any("fps_only" in l for l in L1))
 check("lv1/2 use line", "exec=cat /run/gpd-tdp-fan/ov-line" in L1 and "exec=cat /run/gpd-tdp-fan/ov-line" in L2)
-check("lv3 rows per item", sum(l.startswith("exec=") for l in L3) == 7 and "custom_text=TIME" in L3 and "custom_text=LEFT" in L3)
+check("lv3 rows per item", sum(l.startswith("exec=") for l in L3) == 9 and "custom_text=TIME" in L3 and "custom_text=LEFT" in L3
+      and "custom_text=PWR" in L3 and "custom_text=NET" in L3)
 check("lv3 default items", sum(l.startswith("exec=") for l in ov.level_lines(3, [])) == 2)
 import itertools
 SAMPLES = {"tdp": ["4W", "15W", "40W", "auto", "ERR"], "soc": ["-", "3.1W", "14.2W", "45.0W"],
            "fan": ["-", "0%", "45%", "100%", "auto"], "temp": ["-", "9\u00b0C", "72\u00b0C"],
            "time": ["09:05", "21:59"], "bat": ["-", "5%", "83%", "100%", "100%+", "7%+"],
-           "rem": ["-", "AC", "0:05", "3:45", "99:59"]}
+           "rem": ["-", "AC", "0:05", "3:45", "99:59"], "pwr": ["AC", "3.1W", "14.2W", "99.9W"],
+           "net": ["WIFI", "LAN"]}
 for icons in (False, True):
     lens = set()
     for combo in itertools.product(*SAMPLES.values()):
@@ -70,6 +72,15 @@ check("icon temp no C", "\uf2c972\u00b0" in ic and "\u00b0C" not in ic)
 check("bat icon full", ov._bat_icon("100%") == ("\uf240", "100%") and ov._bat_icon("5%")[0] == "\uf244")
 check("bat icon charging", ov._bat_icon("40%+") == (ov.ICON_PLUG, "40%"))
 check("bat icon unknown", ov._bat_icon("-")[1] == "-")
+check("pwr text", ov.pwr_text(14.24) == "14.2W" and ov.pwr_text(None) == "AC" and ov.pwr_text(250) == "99.9W")
+check("net text", ov.net_text("wifi") == "WIFI" and ov.net_text("eth") == "LAN" and ov.net_text(None) == "")
+for icons in (False, True):
+    on = ov.line_text({**ALL, "net": "LAN"}, ["tdp", "net", "fan"], icons)
+    off = ov.line_text({**ALL, "net": ""}, ["tdp", "net", "fan"], icons)
+    check(f"net hidden when offline icons={icons}", off == ov.line_text(ALL, ["tdp", "fan"], icons) and len(on) > len(off))
+    check(f"net only, offline -> empty icons={icons}", ov.line_text({"net": ""}, ["net"], icons) == "")
+check("net icons", ov.line_text(ALL, ["net"], True) == "\uf1eb" and ov.line_text({"net": "LAN"}, ["net"], True) == "\uf0e8")
+check("pwr icon", ov.line_text(ALL, ["pwr"], True) == "\uf0e414.2W")
 check("soc text", ov.soc_text(14.24) == "14.2W" and ov.soc_text(None) == "-")
 check("temp text", ov.temp_text(71.6) == "72\u00b0C")
 check("time text", len(ov.time_text()) == 5 and ov.time_text()[2] == ":")
@@ -89,6 +100,46 @@ with tempfile.TemporaryDirectory() as d:
     check("energy from charge", abs(ov.read_battery_energy(d) - 46.2) < 1e-6)
     open(os.path.join(d, "BAT0", "energy_now"), "w").write("40000000\n")     # 40 Wh
     check("energy_now", ov.read_battery_energy(d) == 40.0)
+
+
+def mk_if(root, name, typ="1", oper="up", carrier="1", wireless=False, device=True):
+    d = os.path.join(root, name)
+    os.makedirs(d)
+    for f, v in (("type", typ), ("operstate", oper), ("carrier", carrier)):
+        open(os.path.join(d, f), "w").write(v + "\n")
+    if device:
+        os.makedirs(os.path.join(d, "device"))
+    if wireless:
+        os.makedirs(os.path.join(d, "wireless"))
+
+
+def mk_route(path, *ifaces):
+    with open(path, "w") as f:
+        f.write("Iface\tDestination\tGateway\tFlags\n")
+        for n in ifaces:
+            f.write(f"{n}\t00000000\t0101A8C0\t0003\n{n}\t0001A8C0\t00000000\t0001\n")
+
+
+with tempfile.TemporaryDirectory() as d:
+    net, route = os.path.join(d, "net"), os.path.join(d, "route")
+    os.makedirs(net)
+    mk_if(net, "lo", typ="772", device=False)
+    mk_if(net, "docker0", device=False)                          # virtual: ignored
+    mk_if(net, "wlan0", oper="dormant", wireless=True)
+    mk_route(route)
+    check("net none", ov.read_network(net, route) is None)
+    check("net no sysfs", ov.read_network(os.path.join(d, "x"), route) is None)
+    open(os.path.join(net, "wlan0", "operstate"), "w").write("up\n")
+    check("net wifi", ov.read_network(net, route) == "wifi")
+    mk_if(net, "enp1s0", oper="down", carrier="0")
+    check("eth unplugged", ov.read_network(net, route) == "wifi")
+    open(os.path.join(net, "enp1s0", "operstate"), "w").write("up\n")
+    open(os.path.join(net, "enp1s0", "carrier"), "w").write("1\n")
+    check("eth before wifi", ov.read_network(net, route) == "eth")
+    mk_route(route, "wlan0")
+    check("default route wins", ov.read_network(net, route) == "wifi")
+    mk_route(route, "tun0")
+    check("route via vpn -> eth first", ov.read_network(net, route) == "eth")
 
 # ---- presets.conf ----
 with tempfile.TemporaryDirectory() as home:
@@ -220,13 +271,15 @@ with tempfile.TemporaryDirectory() as d:
         fc.tdp_applied = 15
         fc._overlay_tick()
         check("tick wrote", writes.get("tdp") == "auto" and writes.get("fan") == "-" and writes["_items"] == ["tdp", "fan"])
-        for k in ("ov_soc", "ov_temp", "ov_time", "ov_bat", "ov_rem"):
+        for k in ("ov_soc", "ov_temp", "ov_time", "ov_bat", "ov_rem", "ov_pwr", "ov_net"):
             fc.set_option(k, True)
         fc.soc_w = 12.34
         fc.last_temps = (55.0, 71.0)
         fc._overlay_tick()
         check("all items", writes["_items"] == list(ov.ITEM_KEYS) and writes["soc"] == "12.3W" and writes["temp"] == "71\u00b0C")
-        for k in ("ov_tdp", "ov_fan", "ov_soc", "ov_temp", "ov_time", "ov_bat", "ov_rem"):
+        check("new items written", "pwr" in writes and "net" in writes)
+        check("net in status", "net" in fc.status()["overlay"])
+        for k in ("ov_tdp", "ov_fan", "ov_soc", "ov_temp", "ov_time", "ov_bat", "ov_rem", "ov_pwr", "ov_net"):
             fc.set_option(k, False)
         fc._overlay_tick()
         check("none -> default items", writes["_items"] == ["tdp", "fan"])
@@ -248,7 +301,7 @@ with tempfile.TemporaryDirectory() as d:
         fc.set_option("ov_rem", False)
         fc.set_option("ov_bat", True); fc.set_option("ov_temp", True)
         fc.set_overlay_order(["bat", "temp", "tdp"])
-        check("order saved", fc.settings["ov_order"][:3] == ["bat", "temp", "tdp"] and len(fc.settings["ov_order"]) == 7)
+        check("order saved", fc.settings["ov_order"][:3] == ["bat", "temp", "tdp"] and len(fc.settings["ov_order"]) == 9)
         check("items follow order", fc.overlay_items() == ["bat", "temp", "tdp", "fan"])
         fc._overlay_tick()
         check("tick uses order", writes["_items"][:3] == ["bat", "temp", "tdp"])
@@ -256,6 +309,13 @@ with tempfile.TemporaryDirectory() as d:
         fc3 = ctl.FanController(os.path.join(d, "s.json"), manage_tdp=False, home=home)
         check("order persisted", fc3.settings["ov_order"][:3] == ["bat", "temp", "tdp"])
         check("position setting gone", "overlay_position" not in fc3.settings)
+        # settings from an older version (7 items) get the new items appended, switched off
+        import json
+        with open(os.path.join(d, "old.json"), "w") as f:
+            json.dump({"overlay": True, "ov_order": ["rem", "tdp", "soc", "fan", "temp", "time", "bat"]}, f)
+        fo = ctl.FanController(os.path.join(d, "old.json"), manage_tdp=False, home=home)
+        check("old order extended", fo.settings["ov_order"] == ["rem", "tdp", "soc", "fan", "temp", "time", "bat", "pwr", "net"])
+        check("new items off", fo.settings["ov_pwr"] is False and fo.settings["ov_net"] is False)
         fc._overlay_tick()
         fc.set_option("hotkey_toast_ds", 99)
         check("toast clamp", fc.settings["hotkey_toast_ds"] == 30)

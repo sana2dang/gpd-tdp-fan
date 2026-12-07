@@ -74,6 +74,7 @@ def validate(mods, inc, dec):
 
 
 RESCAN_T = 10.0
+RESCAN_FAST_T = 2.0   # while no pad is open (boot, resume): look again sooner
 REPEAT_DELAY = 0.45   # hold the direction: repeat after this ...
 REPEAT_T = 0.2        # ... every this many seconds
 
@@ -159,6 +160,9 @@ class HotkeyListener:
         self.error = None
         self._repeat = None    # (direction name, delta, next time, state)
         self._wake = None
+        self._loop = None
+        self._watched = set()  # fds registered with loop.add_reader
+        self._lost = False     # a pad disappeared: rescan soon
         self.capture = None    # {"kind", "start", "since", "held", "result"}
 
     @property
@@ -185,6 +189,14 @@ class HotkeyListener:
     def _close(self, path):
         fd, name, _ = self.devices.pop(path, (None, None, None))
         if fd is not None:
+            # Unregister before closing: the kernel reuses fd numbers, and a re-opened pad
+            # (e.g. after suspend/resume) that got the same number must be watched again.
+            if fd in self._watched:
+                self._watched.discard(fd)
+                try:
+                    self._loop.remove_reader(fd)
+                except Exception:
+                    pass
             try:
                 os.close(fd)
             except OSError:
@@ -290,36 +302,39 @@ class HotkeyListener:
         except OSError:
             data = b""
         if not data:
-            # device gone (unplugged, suspend/resume) - rescan later
-            asyncio.get_event_loop().remove_reader(fd)
+            # device gone (unplugged, suspend/resume) - rescan soon
+            logger.info("Hotkey: %s disappeared, looking for it again", path)
             self._close(path)
+            self._lost = True
+            if self._wake:
+                self._wake.set()
             return
         for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, etype, code, value = EVENT.unpack_from(data, off)
             self.handle(state, etype, code, value)
 
     async def run(self):
-        loop = asyncio.get_event_loop()
+        loop = self._loop = asyncio.get_event_loop()
         self._wake = asyncio.Event()
-        watched = set()
         try:
             while True:
                 enabled = self.get_cfg()[0] or self.capture is not None
+                self._lost = False
                 if enabled:
                     self.rescan()
                     for p, (fd, _, _) in self.devices.items():
-                        if fd not in watched:
+                        if fd not in self._watched:
                             loop.add_reader(fd, self._read, p)
-                            watched.add(fd)
-                    watched &= {fd for fd, _, _ in self.devices.values()}
+                            self._watched.add(fd)
                 else:
-                    for fd, _, _ in self.devices.values():
-                        loop.remove_reader(fd)
-                    watched.clear()
                     self.close()
                 # short sleeps only while a direction is held (auto-repeat)
-                end = time.monotonic() + RESCAN_T
+                end = time.monotonic() + (RESCAN_T if self.devices or not enabled else RESCAN_FAST_T)
                 while time.monotonic() < end:
+                    if self._lost:
+                        # the pad usually comes back under a new node within a second
+                        end = min(end, time.monotonic() + RESCAN_FAST_T)
+                        self._lost = False
                     if self._repeat:
                         self.tick_repeat()
                         await asyncio.sleep(0.05)
@@ -332,9 +347,4 @@ class HotkeyListener:
                     if (self.get_cfg()[0] or self.capture is not None) != enabled:
                         break
         finally:
-            for fd, _, _ in self.devices.values():
-                try:
-                    loop.remove_reader(fd)
-                except Exception:
-                    pass
             self.close()

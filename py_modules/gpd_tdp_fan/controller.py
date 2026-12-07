@@ -86,6 +86,8 @@ DEFAULT_SETTINGS = {
     "ov_time": False,
     "ov_bat": False,
     "ov_rem": False,
+    "ov_pwr": False,
+    "ov_net": False,
     "ov_order": list(overlay_mod.ITEM_KEYS),   # display order of the overlay items
     # controller combo -> TDP +/-
     "hotkey": True,
@@ -1042,6 +1044,10 @@ class FanController:
             v["bat"] = overlay_mod.bat_text(*overlay_mod.read_battery())
         if "rem" in items:
             v["rem"] = overlay_mod.rem_text(self._remaining_hours())
+        if "pwr" in items:
+            v["pwr"] = overlay_mod.pwr_text(tdp.read_battery_power())
+        if "net" in items:
+            v["net"] = overlay_mod.net_text(overlay_mod.read_network())
         self.ov_writer.update(v, items, bool(self.settings.get("overlay_icons", True)))
 
     REM_TAU = 30.0   # s, smoothing of the battery power used for the remaining-time estimate
@@ -1096,6 +1102,7 @@ class FanController:
                 "levels": self.ov_result.get("applied", []),
                 "skipped": self.ov_result.get("skipped", []),
                 "error": self.ov_result.get("error"),
+                "net": overlay_mod.read_network() if self.settings.get("ov_net") else None,
             },
         }
         t = cfg["tdp"]

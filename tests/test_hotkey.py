@@ -245,6 +245,20 @@ with tempfile.TemporaryDirectory() as d:
         os.close(w)   # writer gone -> EOF -> treated as unplugged
         await asyncio.sleep(0.1)
         check("eof closes device", L2.devices == {})
+        # the pad comes back (suspend/resume): the kernel hands out the same fd number again,
+        # which must still be watched (it used to stay in the old 'watched' set -> dead hotkey)
+        old_fd = None
+        w2 = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+        await asyncio.sleep(hk.RESCAN_FAST_T + 0.3)
+        check("reopened after loss", L2.device_names == ["pad (event20)"])
+        old_fd = next(iter(L2.devices.values()))[0]
+        check("fd watched again", old_fd in L2._watched)
+        got.clear()
+        os.write(w2, ev(A, hk.ABS_Z, 255) + ev(A, hk.ABS_RZ, 255) + ev(A, hk.ABS_HAT0X, -1) + ev(A, hk.ABS_HAT0X, 0))
+        await asyncio.sleep(0.1)
+        check("combo works after reopen", got == [1])
+        os.close(w2)
+        await asyncio.sleep(0.1)
         os.close(keep)
         task.cancel()
         try:

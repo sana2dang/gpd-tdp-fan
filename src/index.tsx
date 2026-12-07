@@ -72,6 +72,8 @@ interface Options {
   ov_time: boolean;
   ov_bat: boolean;
   ov_rem: boolean;
+  ov_pwr: boolean;
+  ov_net: boolean;
   ov_order: string[];
 }
 interface Settings {
@@ -121,7 +123,7 @@ interface Status {
   last_error: string | null;
   failsafe_active: boolean;
   stalled: boolean;
-  overlay?: { enabled: boolean; levels: number[]; skipped: number[]; error: string | null };
+  overlay?: { enabled: boolean; levels: number[]; skipped: number[]; error: string | null; net?: "wifi" | "eth" | null };
   hotkey?: { devices: string[]; error: string | null };
   tdp: TdpStatus;
   perf?: PerfStatus;
@@ -668,18 +670,43 @@ const OV_ITEMS: { key: keyof Options; label: string }[] = [
   { key: "ov_time", label: "현재 시간" },
   { key: "ov_bat", label: "배터리" },
   { key: "ov_rem", label: "남은 시간" },
+  { key: "ov_pwr", label: "소모 전력" },
+  { key: "ov_net", label: "네트워크" },
 ];
 
-/** 3x2 grid of item switches + a preview of the overlay line. */
+/** 3x3 grid of item switches + a preview of the overlay line. */
 const ITEM_NAME: Record<string, string> = Object.fromEntries(OV_ITEMS.map((it) => [String(it.key).slice(3), it.label]));
-const DEFAULT_ORDER = ["tdp", "soc", "fan", "temp", "time", "bat", "rem"];
+const DEFAULT_ORDER = ["tdp", "soc", "fan", "temp", "time", "bat", "rem", "pwr", "net"];
 const fullOrder = (opt: Options) => {
   const o = (opt.ov_order ?? []).filter((k) => DEFAULT_ORDER.includes(k));
   return [...new Set([...o, ...DEFAULT_ORDER])];
 };
 
+/** Small ▲/▼ button with a clear focus ring. Never `disabled`: a disabled button drops the
+ *  controller focus, so an item moved to the top/bottom would lose the cursor. */
+function ArrowButton({ label, dim, onClick, onFocusChange }: { label: string; dim: boolean; onClick: () => void; onFocusChange: (focused: boolean) => void }) {
+  const [focus, setFocus] = useState(false);
+  return (
+    <DialogButton
+      onClick={() => { if (!dim) onClick(); }}
+      onGamepadFocus={() => { setFocus(true); onFocusChange(true); }}
+      onGamepadBlur={() => { setFocus(false); onFocusChange(false); }}
+      style={{
+        minWidth: 0, width: 40, padding: "2px 0", fontSize: 13,
+        opacity: dim && !focus ? 0.35 : 1,
+        ...(focus ? { background: dim ? "rgba(255,255,255,0.15)" : "#1a9fff", color: "#fff" } : {}),
+        boxShadow: focus ? "inset 0 0 0 3px #fff, 0 0 6px 1px rgba(255,255,255,0.7)" : undefined,
+        transition: "box-shadow 0.1s, background 0.1s",
+      }}
+    >
+      {label}
+    </DialogButton>
+  );
+}
+
 /** Reorder the enabled overlay items: one row per item with ▲ / ▼. */
 function OverlayOrder({ opt, onChange }: { opt: Options; onChange: (order: string[]) => void }) {
+  const [focusKey, setFocusKey] = useState<string | null>(null);
   const order = fullOrder(opt);
   const shown = order.filter((k) => opt[`ov_${k}` as keyof Options]);
   if (shown.length < 2) return null;
@@ -692,20 +719,25 @@ function OverlayOrder({ opt, onChange }: { opt: Options; onChange: (order: strin
     [next[a], next[b]] = [next[b], next[a]];
     onChange(next);
   };
-  const small: React.CSSProperties = { minWidth: 0, width: 40, padding: "2px 0", fontSize: 13 };
   return (
     <div style={{ width: "100%" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "4px 0" }}>
         <span style={{ fontSize: 12, color: "#8b929a" }}>표시 순서 (위 → 왼쪽부터)</span>
       </div>
-      {shown.map((k, i) => (
-        <Focusable key={k} flow-children="horizontal" style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 3 }}>
-          <span style={{ width: 18, fontSize: 12, color: "#8b929a", textAlign: "right" }}>{i + 1}</span>
-          <span style={{ flex: 1, fontSize: 14 }}>{ITEM_NAME[k]}</span>
-          <DialogButton style={{ ...small, opacity: i === 0 ? 0.35 : 1 }} disabled={i === 0} onClick={() => move(k, -1)}>▲</DialogButton>
-          <DialogButton style={{ ...small, opacity: i === shown.length - 1 ? 0.35 : 1 }} disabled={i === shown.length - 1} onClick={() => move(k, 1)}>▼</DialogButton>
-        </Focusable>
-      ))}
+      {shown.map((k, i) => {
+        const active = focusKey === k;
+        return (
+          <Focusable key={k} flow-children="horizontal"
+            style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 3, padding: "1px 2px", borderRadius: 6,
+              outline: active ? "2px solid #1a9fff" : "2px solid transparent", background: active ? "rgba(26,159,255,0.15)" : undefined,
+              transition: "outline-color 0.1s, background 0.1s" }}>
+            <span style={{ width: 18, fontSize: 12, color: active ? "#fff" : "#8b929a", textAlign: "right" }}>{i + 1}</span>
+            <span style={{ flex: 1, fontSize: 14, fontWeight: active ? 700 : 400 }}>{ITEM_NAME[k]}</span>
+            <ArrowButton label="▲" dim={i === 0} onClick={() => move(k, -1)} onFocusChange={(f) => setFocusKey(f ? k : (p) => (p === k ? null : p))} />
+            <ArrowButton label="▼" dim={i === shown.length - 1} onClick={() => move(k, 1)} onFocusChange={(f) => setFocusKey(f ? k : (p) => (p === k ? null : p))} />
+          </Focusable>
+        );
+      })}
       <Focusable flow-children="horizontal" style={{ display: "flex", justifyContent: "flex-end", marginTop: 2 }}>
         <DialogButton style={{ minWidth: 0, width: "auto", padding: "3px 10px", fontSize: 12 }} onClick={() => onChange(DEFAULT_ORDER)}>기본 순서로</DialogButton>
       </Focusable>
@@ -719,6 +751,7 @@ function OverlayItems({ opt, st, onToggle }: { opt: Options; st: Status | null; 
   const fan = st?.available === false ? "-" : st?.failsafe_active ? "100%!" : st?.controlling && st.v_curr != null ? `${st.v_curr.toFixed(0)}%` : "auto";
   const now = new Date();
   const ic = opt.overlay_icons;
+  const net = st?.overlay?.net;
   // icons here only approximate MangoHud's ForkAwesome glyphs
   const lbl = (text: string, icon: string) => (ic ? icon : text + " ");
   const parts: Record<string, string> = {
@@ -729,9 +762,12 @@ function OverlayItems({ opt, st, onToggle }: { opt: Options; st: Status | null; 
     time: `${ic ? "🕘" : ""}${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
     bat: `${lbl("BAT", "🔋")}…%`,
     rem: `${lbl("LEFT", "⌛")}${st?.tdp?.bat_w && st.tdp.bat_w > 0.1 ? "…" : "AC"}`,
+    pwr: `${lbl("PWR", "⏲")}${st?.tdp?.bat_w != null ? st.tdp.bat_w.toFixed(1) + "W" : "AC"}`,
+    // left out while not connected
+    net: net === "wifi" ? (ic ? "📶" : "WIFI") : net === "eth" ? (ic ? "🖧" : "LAN") : "",
   };
-  const preview = fullOrder(opt).filter((k) => opt[`ov_${k}` as keyof Options]).map((k) => parts[k]).join(ic ? " " : "  ");
-  const rows = [OV_ITEMS.slice(0, 4), OV_ITEMS.slice(4)];
+  const preview = fullOrder(opt).filter((k) => opt[`ov_${k}` as keyof Options]).map((k) => parts[k]).filter((p) => p).join(ic ? " " : "  ");
+  const rows = [OV_ITEMS.slice(0, 3), OV_ITEMS.slice(3, 6), OV_ITEMS.slice(6)];
   return (
     <div style={{ width: "100%" }}>
       <div style={{ fontSize: 12, color: "#8b929a", margin: "4px 0" }}>표시 항목</div>

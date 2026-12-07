@@ -1,6 +1,6 @@
 {
   "name": "gpd-tdp-fan",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "GPD Win Mini Decky plugin: fan curve control (Handheld Daemon algorithm), TDP via direct SMU access, performance overlay, controller hotkey, self-update",
   "type": "module",
   "scripts": {

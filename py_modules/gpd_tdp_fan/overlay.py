@@ -23,7 +23,8 @@ TEST_MARK = "gtf-test.txt"   # the manual test preset from the setup guide
 HEADER_RE = re.compile(r"^\s*\[preset\s+(-?\d+)\]\s*$")
 
 # Selectable items, in display order: key -> label ("" = value only)
-ITEMS = (("tdp", "TDP"), ("soc", "SoC"), ("fan", "FAN"), ("temp", "TEMP"), ("time", ""), ("bat", "BAT"), ("rem", "LEFT"))
+ITEMS = (("tdp", "TDP"), ("soc", "SoC"), ("fan", "FAN"), ("temp", "TEMP"), ("time", ""), ("bat", "BAT"), ("rem", "LEFT"),
+         ("pwr", "PWR"), ("net", ""))
 ITEM_KEYS = tuple(k for k, _ in ITEMS)
 LABELS = dict(ITEMS)
 DEFAULT_ITEMS = ("tdp", "fan")
@@ -60,7 +61,7 @@ def level_lines(lv: int, items) -> list:
         # MangoHud's level 3 uses the legacy layout where exec does not work: written out.
         rows = []
         for k in items:
-            rows += ["custom_text=" + (LABELS[k] or "TIME"), "exec=cat " + item_file(k)]
+            rows += ["custom_text=" + (LABELS[k] or k.upper()), "exec=cat " + item_file(k)]
         return (["legacy_layout=0",
                  "gpu_stats", "gpu_temp", "gpu_core_clock", "gpu_mem_clock", "gpu_power",
                  "cpu_stats", "cpu_temp", "cpu_power", "cpu_mhz"]
@@ -122,6 +123,69 @@ def rem_text(hours) -> str:
     return f"{mins // 60}:{mins % 60:02d}"
 
 
+def pwr_text(watts) -> str:
+    """Battery discharge power: '14.2W'; 'AC' while charging/full (no discharge reading)."""
+    if watts is None:
+        return "AC"
+    return f"{min(99.9, max(0.0, watts)):.1f}W"
+
+
+NET_TEXT = {"wifi": "WIFI", "eth": "LAN"}
+
+
+def net_text(kind) -> str:
+    """'WIFI' / 'LAN', or '' when not connected (the item is then left out of the line)."""
+    return NET_TEXT.get(kind, "")
+
+
+def _rd(path: str) -> str:
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _default_route_ifaces(route: str) -> set:
+    out = set()
+    try:
+        with open(route) as f:
+            next(f, None)
+            for line in f:
+                c = line.split()
+                if len(c) > 2 and c[1] == "00000000":
+                    out.add(c[0])
+    except OSError:
+        pass
+    return out
+
+
+def read_network(net_root: str = "/sys/class/net", route: str = "/proc/net/route"):
+    """'wifi', 'eth' or None: the connected physical interface (the default-route one first,
+    otherwise Ethernet before Wi-Fi). Virtual interfaces (no 'device' link) are ignored."""
+    try:
+        names = sorted(os.listdir(net_root))
+    except OSError:
+        return None
+    up = {}
+    for n in names:
+        d = os.path.join(net_root, n)
+        if n == "lo" or not os.path.exists(os.path.join(d, "device")):
+            continue
+        if _rd(os.path.join(d, "type")) != "1" or _rd(os.path.join(d, "operstate")) != "up":
+            continue
+        if os.path.exists(os.path.join(d, "wireless")) or os.path.exists(os.path.join(d, "phy80211")):
+            up[n] = "wifi"
+        elif _rd(os.path.join(d, "carrier")) == "1":
+            up[n] = "eth"
+    if not up:
+        return None
+    for n in sorted(_default_route_ifaces(route)):
+        if n in up:
+            return up[n]
+    return "eth" if "eth" in up.values() else "wifi"
+
+
 def read_battery_energy(ps_root: str = "/sys/class/power_supply"):
     """Remaining battery energy in Wh (energy_now, or charge_now x voltage_now)."""
     try:
@@ -181,7 +245,9 @@ ICONS = {
     "temp": "\uf2c9",   # thermometer-half
     "time": "\uf017",   # clock-o
     "rem": "\uf252",    # hourglass-half
+    "pwr": "\uf0e4",    # tachometer (battery discharge power)
 }
+ICON_NET = {"WIFI": "\uf1eb", "LAN": "\uf0e8"}   # wifi / sitemap (ForkAwesome has no ethernet glyph)
 ICON_PLUG = "\uf1e6"
 ICON_BATTERY = ("\uf244", "\uf243", "\uf242", "\uf241", "\uf240")  # empty .. full
 
@@ -201,8 +267,9 @@ def _bat_icon(text: str) -> tuple:
 
 # Fixed value widths so the overlay does not grow/shrink when a value gains a digit.
 # MangoHud's default font (Unispace) is monospaced, so padding with spaces is exact.
-WIDTH_TEXT = {"tdp": 4, "soc": 5, "fan": 4, "temp": 4, "time": 5, "bat": 5, "rem": 5}   # auto / 99.9W / 100% / 72°C / 100%+
-WIDTH_ICON = {"tdp": 4, "soc": 5, "fan": 4, "temp": 3, "time": 5, "bat": 4, "rem": 5}   # charging shown by the icon
+# "net" is the exception: it is left out entirely while not connected.
+WIDTH_TEXT = {"tdp": 4, "soc": 5, "fan": 4, "temp": 4, "time": 5, "bat": 5, "rem": 5, "pwr": 5, "net": 4}   # auto / 99.9W / 100% / 72°C / 100%+
+WIDTH_ICON = {"tdp": 4, "soc": 5, "fan": 4, "temp": 3, "time": 5, "bat": 4, "rem": 5, "pwr": 5, "net": 0}   # charging shown by the icon
 
 
 def line_text(values: dict, items, icons: bool = False) -> str:
@@ -212,6 +279,11 @@ def line_text(values: dict, items, icons: bool = False) -> str:
     widths = WIDTH_ICON if icons else WIDTH_TEXT
     for k in _order(items):
         v = values.get(k, "-")
+        if k == "net":
+            if not v or v == "-":
+                continue            # not connected: nothing shown
+            parts.append(ICON_NET.get(v, v) if icons else v.rjust(widths[k]))
+            continue
         if icons:
             if k == "bat":
                 ic, v = _bat_icon(v)
