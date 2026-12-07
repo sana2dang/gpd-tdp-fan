@@ -22,7 +22,7 @@
 <img src="docs/screenshot-overlay.png" width="790" alt="게임 중 성능 오버레이(레벨 1·2)에 TDP·SoC 전력·팬·온도·배터리 표시, 단축키로 TDP 변경 시 알림">
 
 <p><strong>화면 구성</strong>: 스크롤을 줄이고 한눈에 보이도록 세 부분으로 나눴습니다.
-- <strong>탭 (맨 위)</strong>: <code>TDP</code> · <code>팬</code> · <code>설정</code> 중 하나만 펼쳐 보여줍니다. 처음엔 TDP 탭이 열리고, 이후엔 마지막에 본 탭을 기억합니다. 탭이 맨 위에 있어서 컨트롤러로 메뉴를 열면 화면이 맨 위에서 시작합니다.
+- <strong>탭 (맨 위)</strong>: <code>TDP</code> · <code>팬</code> · <code>설정</code> 중 하나만 펼쳐 보여줍니다. 처음엔 TDP 탭이 열리고, 이후엔 마지막에 본 탭을 기억합니다. 컨트롤러 <strong>L1 / R1</strong>로 탭을 넘길 수 있습니다. 탭이 맨 위에 있어서 컨트롤러로 메뉴를 열면 화면이 맨 위에서 시작합니다.
 - <strong>요약 카드 (탭 바로 아래, 항상 표시)</strong>: 팬 속도·RPM / SoC 전력·TDP / 온도, 지금 적용 중인 프로필, 알림 개수
 - 팬 커브의 지점별 슬라이더 9개는 "커브 세부 편집"을 켰을 때만 펼쳐집니다.</p>
 <table>
@@ -199,9 +199,15 @@
 <td><code>BAT 83%</code></td>
 <td>배터리 잔량, 충전 중이면 <code>83%+</code></td>
 </tr>
+<tr>
+<td>남은 시간</td>
+<td><code>LEFT 2:35</code></td>
+<td>남은 배터리 ÷ 현재 소비 전력(30초 평균)으로 계산한 사용 가능 시간, 충전 중이면 <code>AC</code></td>
+</tr>
 </tbody>
 </table>
-<p>레벨 1·2에는 고른 항목이 한 줄로(<code>TDP 15W  SoC 14.2W  FAN 45%  TEMP 72°C  21:05  BAT 83%</code>), 레벨 3에는 항목마다 한 줄씩 표시됩니다.</p>
+<p>레벨 1·2에는 고른 항목이 한 줄로(<code>TDP 15W  SoC 14.2W  FAN 45%  TEMP 72°C  21:05  BAT 83%  LEFT 2:35</code>), 레벨 3에는 항목마다 한 줄씩 표시됩니다.</p>
+<p><strong>위치</strong>: 설정 탭 → 오버레이 → <strong>오버레이 위치</strong>에서 왼쪽 위(기본)·위 가운데·오른쪽 위·왼쪽/오른쪽 가운데·왼쪽 아래·아래 가운데·오른쪽 아래 중 고를 수 있습니다. 플러그인이 정의하는 레벨(1·2·3)에만 적용됩니다.</p>
 
 <ul>
 <li>켜거나 레벨·글자 설정을 바꾸면 <strong>바로 적용</strong>됩니다(성능 오버레이 수준을 다시 바꿀 필요 없음). 플러그인이 mangoapp 설정 파일에 변경 신호를 보내 다시 읽게 합니다.</li>
@@ -287,6 +293,7 @@
 <li><strong>확인</strong>: Decky 시작 1분 뒤, 이후 6시간마다 자동으로 확인합니다(설정 탭 → 업데이트 → "새 버전 자동 확인"으로 끌 수 있음). "지금 확인" 버튼으로 바로 확인할 수도 있습니다.</li>
 <li><strong>알림</strong>: 새 버전이 있으면 화면 알림이 뜨고, 상단 탭이 <code>설정 ●</code>으로 표시됩니다.</li>
 <li><strong>설치</strong>: 설정 탭 → 업데이트 → <strong>⬆ vX.Y.Z로 업데이트</strong>를 누르고 변경 내용을 확인한 뒤 진행합니다. 자동 설치는 하지 않습니다.</li>
+<li><strong>변경 내용</strong>: "변경 내용 보기"를 누르면 현재 버전 이후의 릴리즈 노트를 <strong>건너뛴 버전까지 모두</strong> 최신 순으로 보여 줍니다. 새 버전이 없을 때는 현재 버전의 변경 내용을 보여 줍니다.</li>
 <li>설치하면 릴리즈의 zip을 내려받아 교체하고 Decky를 다시 시작합니다. 설정은 그대로 유지됩니다.</li>
 <li><strong>안전 장치</strong>: HTTPS 인증서 검증, GitHub가 제공하는 SHA-256 해시 대조, zip 안의 플러그인 이름(<code>GPD TDP Fan</code>)·버전이 릴리즈 태그와 같은지 확인, 경로 조작(<code>..</code>) 거부, 교체 중 실패하면 이전 버전 복구.</li>
 </ul>
@@ -478,7 +485,7 @@
 <h2>설치</h2>
 <ol>
 <li>Decky → 설정 → 일반 → <strong>개발자 모드</strong>를 켭니다.</li>
-<li>Developer → <strong>Install Plugin from ZIP</strong> → <code>gpd-tdp-fan-v0.9.0.zip</code>을 선택합니다.
+<li>Developer → <strong>Install Plugin from ZIP</strong> → <code>gpd-tdp-fan-v0.9.1.zip</code>을 선택합니다.
    (또는 zip을 풀어 <code>gpd-tdp-fan/</code> 폴더를 <code>~/homebrew/plugins/</code>에 복사한 뒤 <code>sudo systemctl restart plugin_loader</code>를 실행합니다.)</li>
 </ol>
 <h2>부팅 초기부터 적용 (선택)</h2>

@@ -1,6 +1,6 @@
 {
   "name": "gpd-tdp-fan",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "GPD TDP + fan control Decky plugin (fan algorithm from Handheld Daemon, TDP via ryzenadj like SimpleDeckyTDP)",
   "type": "module",
   "scripts": {

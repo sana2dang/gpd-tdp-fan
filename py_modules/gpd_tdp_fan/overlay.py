@@ -23,10 +23,13 @@ TEST_MARK = "gtf-test.txt"   # the manual test preset from the setup guide
 HEADER_RE = re.compile(r"^\s*\[preset\s+(-?\d+)\]\s*$")
 
 # Selectable items, in display order: key -> label ("" = value only)
-ITEMS = (("tdp", "TDP"), ("soc", "SoC"), ("fan", "FAN"), ("temp", "TEMP"), ("time", ""), ("bat", "BAT"))
+ITEMS = (("tdp", "TDP"), ("soc", "SoC"), ("fan", "FAN"), ("temp", "TEMP"), ("time", ""), ("bat", "BAT"), ("rem", "LEFT"))
 ITEM_KEYS = tuple(k for k, _ in ITEMS)
 LABELS = dict(ITEMS)
 DEFAULT_ITEMS = ("tdp", "fan")
+POSITIONS = ("top-left", "top-center", "top-right", "middle-left", "middle-right",
+             "bottom-left", "bottom-center", "bottom-right")
+DEFAULT_POSITION = "top-left"
 
 
 def item_file(key: str, run_dir: str = RUN_DIR) -> str:
@@ -37,8 +40,15 @@ def _order(items) -> list:
     return [k for k in ITEM_KEYS if k in set(items or ())]
 
 
-def level_lines(lv: int, items) -> list:
+def level_lines(lv: int, items, position: str = DEFAULT_POSITION) -> list:
     """presets.conf body for one level."""
+    body = _level_body(lv, items)
+    if body and position in POSITIONS and position != DEFAULT_POSITION:
+        body.append("position=" + position)
+    return body
+
+
+def _level_body(lv: int, items) -> list:
     items = _order(items) or list(DEFAULT_ITEMS)
     if lv == 1:
         # MangoHud's fps_only window is sized to the FPS digits, so level 1 is redefined
@@ -104,6 +114,42 @@ def bat_text(capacity, charging: bool) -> str:
     return f"{capacity}%" + ("+" if charging else "")
 
 
+def rem_text(hours) -> str:
+    """Remaining battery time 'H:MM'; 'AC' while charging/full, '-' if unknown."""
+    if hours == "ac":
+        return "AC"
+    if hours is None or hours != hours or hours < 0:
+        return "-"
+    mins = min(99 * 60 + 59, int(round(hours * 60)))
+    return f"{mins // 60}:{mins % 60:02d}"
+
+
+def read_battery_energy(ps_root: str = "/sys/class/power_supply"):
+    """Remaining battery energy in Wh (energy_now, or charge_now x voltage_now)."""
+    try:
+        names = sorted(os.listdir(ps_root))
+    except OSError:
+        return None
+    for n in names:
+        d = os.path.join(ps_root, n)
+        try:
+            with open(os.path.join(d, "type")) as f:
+                if f.read().strip() != "Battery":
+                    continue
+            p = os.path.join(d, "energy_now")
+            if os.path.exists(p):
+                with open(p) as f:
+                    return int(f.read().strip()) / 1e6
+            with open(os.path.join(d, "charge_now")) as f:
+                ch = int(f.read().strip())
+            with open(os.path.join(d, "voltage_now")) as f:
+                v = int(f.read().strip())
+            return ch * v / 1e12
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def read_battery(ps_root: str = "/sys/class/power_supply"):
     """(capacity %, charging) of the first battery, or (None, False)."""
     try:
@@ -136,6 +182,7 @@ ICONS = {
     "fan": "\uf2dc",    # snowflake-o (cooling; ForkAwesome has no fan)
     "temp": "\uf2c9",   # thermometer-half
     "time": "\uf017",   # clock-o
+    "rem": "\uf252",    # hourglass-half
 }
 ICON_PLUG = "\uf1e6"
 ICON_BATTERY = ("\uf244", "\uf243", "\uf242", "\uf241", "\uf240")  # empty .. full
@@ -156,8 +203,8 @@ def _bat_icon(text: str) -> tuple:
 
 # Fixed value widths so the overlay does not grow/shrink when a value gains a digit.
 # MangoHud's default font (Unispace) is monospaced, so padding with spaces is exact.
-WIDTH_TEXT = {"tdp": 4, "soc": 5, "fan": 4, "temp": 4, "time": 5, "bat": 5}   # auto / 99.9W / 100% / 72°C / 100%+
-WIDTH_ICON = {"tdp": 4, "soc": 5, "fan": 4, "temp": 3, "time": 5, "bat": 4}   # charging shown by the icon
+WIDTH_TEXT = {"tdp": 4, "soc": 5, "fan": 4, "temp": 4, "time": 5, "bat": 5, "rem": 5}   # auto / 99.9W / 100% / 72°C / 100%+
+WIDTH_ICON = {"tdp": 4, "soc": 5, "fan": 4, "temp": 3, "time": 5, "bat": 4, "rem": 5}   # charging shown by the icon
 
 
 def line_text(values: dict, items, icons: bool = False) -> str:
@@ -254,7 +301,7 @@ def _user_levels(text: str) -> set:
     return {int(m.group(1)) for m in (HEADER_RE.match(l) for l in text.splitlines()) if m}
 
 
-def build(text: str, levels, large: bool = True, items=DEFAULT_ITEMS) -> tuple:
+def build(text: str, levels, large: bool = True, items=DEFAULT_ITEMS, position: str = DEFAULT_POSITION) -> tuple:
     """Return (new_text, applied_levels, skipped_levels)."""
     base = _strip_ours(text).rstrip()
     taken = _user_levels(base)
@@ -262,7 +309,7 @@ def build(text: str, levels, large: bool = True, items=DEFAULT_ITEMS) -> tuple:
     skipped = [lv for lv in sorted(levels) if lv in taken]
     parts = [base] if base.strip() else []
     for lv in applied:
-        body = level_lines(lv, items) + ([LARGE_FONT] if large else [])
+        body = level_lines(lv, items, position) + ([LARGE_FONT] if large else [])
         parts.append("\n".join([BEGIN, f"[preset {lv}]"] + body + [END]))
     new = "\n\n".join(parts)
     return (new + "\n" if new else ""), applied, skipped
@@ -284,7 +331,7 @@ def _chown(path: str, owner):
             pass
 
 
-def sync(home: str, levels, large: bool = True, items=DEFAULT_ITEMS) -> dict:
+def sync(home: str, levels, large: bool = True, items=DEFAULT_ITEMS, position: str = DEFAULT_POSITION) -> dict:
     """Install (levels non-empty) or remove (levels empty) our overlay rows.
 
     Returns {"ok", "applied", "skipped", "error", "path"}.
@@ -300,7 +347,7 @@ def sync(home: str, levels, large: bool = True, items=DEFAULT_ITEMS) -> dict:
         old = ""
     except OSError as e:
         return {**res, "ok": False, "error": str(e)}
-    new, applied, skipped = build(old, levels or [], large, items)
+    new, applied, skipped = build(old, levels or [], large, items, position)
     res["applied"], res["skipped"] = applied, skipped
     if new == old:
         return res

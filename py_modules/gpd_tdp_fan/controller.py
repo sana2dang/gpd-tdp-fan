@@ -10,6 +10,7 @@ import copy
 import json
 import logging
 import os
+import math
 import time
 from typing import Optional
 
@@ -84,6 +85,8 @@ DEFAULT_SETTINGS = {
     "ov_temp": False,
     "ov_time": False,
     "ov_bat": False,
+    "ov_rem": False,
+    "overlay_position": overlay_mod.DEFAULT_POSITION,
     # controller combo -> TDP +/-
     "hotkey": True,
     "hotkey_mods": list(hotkey_mod.DEFAULT_MODS),
@@ -107,8 +110,9 @@ BOOL_OPTIONS = ("failsafe", "stall_check", "watchdog", "early_boot", "keep_on_sh
                 "hotkey", "hotkey_toast", "update_check")
 OVERLAY_ITEM_OPTIONS = tuple("ov_" + k for k in overlay_mod.ITEM_KEYS)
 BOOL_OPTIONS = BOOL_OPTIONS + OVERLAY_ITEM_OPTIONS
-OVERLAY_OPTIONS = ("overlay", "overlay_lv1", "overlay_lv2", "overlay_lv3", "overlay_large") + OVERLAY_ITEM_OPTIONS
-CHOICE_OPTIONS: dict = {}
+OVERLAY_OPTIONS = ("overlay", "overlay_lv1", "overlay_lv2", "overlay_lv3", "overlay_large",
+                   "overlay_position") + OVERLAY_ITEM_OPTIONS
+CHOICE_OPTIONS: dict = {"overlay_position": overlay_mod.POSITIONS}
 HOTKEY_KEYS = ("hotkey_mods", "hotkey_inc", "hotkey_dec")
 
 REASSERT_T = 2.0        # re-check pwm_enable (e.g. after suspend/resume, or HHD)
@@ -563,6 +567,8 @@ class FanController:
             if value not in CHOICE_OPTIONS[key]:
                 raise ValueError(f"Bad value for {key}: {value}")
             self.settings[key] = value
+            if key in OVERLAY_OPTIONS:
+                self.overlay_sync()
         else:
             raise ValueError(f"Unknown option {key}")
         self._save_now()
@@ -988,7 +994,7 @@ class FanController:
     def overlay_sync(self) -> dict:
         levels = self.overlay_levels()
         res = overlay_mod.sync(self.home, levels, bool(self.settings.get("overlay_large", True)),
-                               self.overlay_items())
+                               self.overlay_items(), self.settings.get("overlay_position", overlay_mod.DEFAULT_POSITION))
         if not res["ok"]:
             logger.error("Overlay presets.conf: %s", res["error"])
         elif res["skipped"]:
@@ -1025,7 +1031,28 @@ class FanController:
             v["time"] = overlay_mod.time_text()
         if "bat" in items:
             v["bat"] = overlay_mod.bat_text(*overlay_mod.read_battery())
+        if "rem" in items:
+            v["rem"] = overlay_mod.rem_text(self._remaining_hours())
         self.ov_writer.update(v, items, bool(self.settings.get("overlay_icons", True)))
+
+    REM_TAU = 30.0   # s, smoothing of the battery power used for the remaining-time estimate
+
+    def _remaining_hours(self, now=None):
+        """Battery energy / smoothed discharge power. 'ac' while not discharging."""
+        now = time.monotonic() if now is None else now
+        p = tdp.read_battery_power()
+        if p is None or p <= 0.1:
+            self._rem_ema = None
+            return "ac" if p is None else None
+        prev, last = getattr(self, "_rem_ema", None), getattr(self, "_rem_t", None)
+        if prev is None or last is None:
+            ema = p
+        else:
+            a = 1 - math.exp(-max(0.0, now - last) / self.REM_TAU)
+            ema = prev + (p - prev) * a
+        self._rem_ema, self._rem_t = ema, now
+        e = overlay_mod.read_battery_energy()
+        return None if e is None else e / ema
 
     def overlay_stop(self):
         self.ov_writer.clear()

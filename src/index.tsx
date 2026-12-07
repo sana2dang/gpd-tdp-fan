@@ -6,6 +6,7 @@ import {
   Focusable,
   ModalRoot,
   ConfirmModal,
+  GamepadButton,
   PanelSection,
   PanelSectionRow,
   Router,
@@ -70,6 +71,8 @@ interface Options {
   ov_temp: boolean;
   ov_time: boolean;
   ov_bat: boolean;
+  ov_rem: boolean;
+  overlay_position: string;
 }
 interface Settings {
   scope: Scope;
@@ -161,7 +164,8 @@ const resetHotkey = callable<[], Settings>("reset_hotkey");
 const captureStart = callable<[kind: CaptureKind], void>("hotkey_capture_start");
 const capturePoll = callable<[], CapturePoll>("hotkey_capture_poll");
 const captureStop = callable<[], void>("hotkey_capture_stop");
-interface UpdateInfo { current: string; latest?: string | null; available?: boolean; notes?: string; html_url?: string; error?: string | null; checked_at?: number; updating?: boolean; repo?: string }
+interface ChangeEntry { version: string; notes: string; published: string; url: string }
+interface UpdateInfo { current: string; latest?: string | null; available?: boolean; notes?: string; html_url?: string; error?: string | null; checked_at?: number; updating?: boolean; repo?: string; changelog?: ChangeEntry[]; current_notes?: ChangeEntry | null }
 const getUpdate = callable<[], UpdateInfo>("get_update");
 const checkUpdate = callable<[], UpdateInfo>("check_update");
 const installUpdate = callable<[], { ok: boolean; error: string | null; version?: string }>("install_update");
@@ -367,6 +371,9 @@ function Summary({ s, st }: { s: Settings; st: Status | null }) {
   );
 }
 
+const HINT: React.CSSProperties = { alignSelf: "center", fontSize: 10, color: "#8b929a", border: "1px solid #5a626e", borderRadius: 3, padding: "0 3px", lineHeight: "14px" };
+const TAB_ORDER: Tab[] = ["tdp", "fan", "settings"];
+
 function TabBar({ tab, onChange, updateDot }: { tab: Tab; onChange: (t: Tab) => void; updateDot?: boolean }) {
   const items: { id: Tab; label: string }[] = [
     { id: "tdp", label: "TDP" },
@@ -377,11 +384,13 @@ function TabBar({ tab, onChange, updateDot }: { tab: Tab; onChange: (t: Tab) => 
   return (
     <Focusable ref={ref} flow-children="horizontal" onFocus={() => scrollPanelTop(ref.current)}
       style={{ display: "flex", gap: 4, padding: "6px 0 2px" }}>
+      <span style={HINT}>L1</span>
       {items.map((it) => (
         <SelButton key={it.id} selected={tab === it.id} onClick={() => onChange(it.id)} style={{ padding: "6px 0", fontSize: 14 }}>
           {it.label}
         </SelButton>
       ))}
+      <span style={HINT}>R1</span>
     </Focusable>
   );
 }
@@ -655,6 +664,17 @@ const OV_ITEMS: { key: keyof Options; label: string }[] = [
   { key: "ov_temp", label: "온도" },
   { key: "ov_time", label: "현재 시간" },
   { key: "ov_bat", label: "배터리" },
+  { key: "ov_rem", label: "남은 시간" },
+];
+const OV_POSITIONS = [
+  { data: "top-left", label: "왼쪽 위 (기본)" },
+  { data: "top-center", label: "위 가운데" },
+  { data: "top-right", label: "오른쪽 위" },
+  { data: "middle-left", label: "왼쪽 가운데" },
+  { data: "middle-right", label: "오른쪽 가운데" },
+  { data: "bottom-left", label: "왼쪽 아래" },
+  { data: "bottom-center", label: "아래 가운데" },
+  { data: "bottom-right", label: "오른쪽 아래" },
 ];
 
 /** 3x2 grid of item switches + a preview of the overlay line. */
@@ -673,8 +693,9 @@ function OverlayItems({ opt, st, onToggle }: { opt: Options; st: Status | null; 
     opt.ov_temp && `${lbl("TEMP", "🌡")}${temp != null ? temp.toFixed(0) + (ic ? "°" : "°C") : "-"}`,
     opt.ov_time && `${ic ? "🕘" : ""}${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
     opt.ov_bat && `${lbl("BAT", "🔋")}…%`,
+    opt.ov_rem && `${lbl("LEFT", "⌛")}${st?.tdp?.bat_w && st.tdp.bat_w > 0.1 ? "…" : "AC"}`,
   ].filter(Boolean).join(ic ? " " : "  ");
-  const rows = [OV_ITEMS.slice(0, 3), OV_ITEMS.slice(3)];
+  const rows = [OV_ITEMS.slice(0, 4), OV_ITEMS.slice(4)];
   return (
     <div style={{ width: "100%" }}>
       <div style={{ fontSize: 12, color: "#8b929a", margin: "4px 0" }}>표시 항목</div>
@@ -781,6 +802,19 @@ function CaptureModal({ kind, opt, closeModal, onSaved }: { kind: CaptureKind; o
   );
 }
 
+function ChangeList({ entries }: { entries: ChangeEntry[] }) {
+  return (
+    <div style={{ maxHeight: 300, overflow: "auto" }}>
+      {entries.map((e) => (
+        <div key={e.version} style={{ marginBottom: 12 }}>
+          <div style={{ fontWeight: 700, color: "#fff" }}>v{e.version}{e.published ? <span style={{ fontWeight: 400, color: "#8b929a" }}> · {e.published}</span> : null}</div>
+          <div style={{ whiteSpace: "pre-wrap", color: "#dcdedf", marginTop: 2 }}>{(e.notes || "(릴리즈 노트 없음)").slice(0, 2000)}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function UpdateSection({ opt, upd, setUpd, toggle }: { opt: Options; upd: UpdateInfo | null; setUpd: (u: UpdateInfo) => void; toggle: (k: keyof Options, v: boolean) => void }) {
   const [busy, setBusy] = useState<"" | "check" | "install">("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -794,14 +828,27 @@ function UpdateSection({ opt, upd, setUpd, toggle }: { opt: Options; upd: Update
     if (r.ok) setMsg(`v${r.version} 설치 완료. Decky를 다시 시작합니다…`);
     else { setMsg(`⚠ ${r.error}`); setBusy(""); }
   };
+  const newEntries = upd?.changelog?.length ? upd.changelog
+    : upd?.available ? [{ version: upd.latest ?? "", notes: upd.notes ?? "", published: "", url: "" }] : [];
   const ask = () => showModal(
     <ConfirmModal strTitle={`v${upd?.latest}로 업데이트`} strOKButtonText="업데이트" strCancelButtonText="취소"
       strDescription={
-        <div style={{ whiteSpace: "pre-wrap", maxHeight: 260, overflow: "auto", fontSize: 13 }}>
-          {`현재 v${upd?.current} → 새 버전 v${upd?.latest}\n설정은 그대로 유지되고, 설치 후 Decky가 다시 시작됩니다.\n\n${(upd?.notes || "").slice(0, 1500)}`}
+        <div style={{ fontSize: 13 }}>
+          <div style={{ marginBottom: 8 }}>현재 v{upd?.current} → 새 버전 v{upd?.latest}. 설정은 그대로 유지되고, 설치 후 Decky가 다시 시작됩니다.</div>
+          <ChangeList entries={newEntries} />
         </div> as any
       }
       onOK={doInstall} />
+  );
+  const showLog = () => showModal(
+    <ConfirmModal strTitle={upd?.available ? "새 버전 변경 내용" : `v${upd?.current} 변경 내용`} strOKButtonText="닫기" bAlertDialog
+      strDescription={
+        <div style={{ fontSize: 13 }}>
+          {upd?.available ? <ChangeList entries={newEntries} />
+            : upd?.current_notes ? <ChangeList entries={[upd.current_notes]} />
+            : <div>이 버전의 릴리즈 노트를 찾지 못했습니다.</div>}
+        </div> as any
+      } />
   );
   const status = !upd ? "확인 전"
     : upd.error ? `⚠ ${upd.error}`
@@ -821,6 +868,13 @@ function UpdateSection({ opt, upd, setUpd, toggle }: { opt: Options; upd: Update
         </PanelSectionRow>
       )}
       {msg && <PanelSectionRow><Field focusable label={msg} /></PanelSectionRow>}
+      {upd && !upd.error && (upd.available || upd.current_notes) && (
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={!!busy} onClick={showLog}>
+            {upd.available ? `변경 내용 보기 (${newEntries.length}개 버전)` : "현재 버전 변경 내용"}
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
       <PanelSectionRow>
         <ButtonItem layout="below" disabled={!!busy} onClick={check}>{busy === "check" ? "확인 중…" : "지금 확인"}</ButtonItem>
       </PanelSectionRow>
@@ -888,6 +942,10 @@ function SettingsTab({ s, st, setS, upd, setUpd }: { s: Settings; st: Status | n
           </PanelSectionRow>
           <PanelSectionRow>
             <OverlayItems opt={opt} st={st} onToggle={(k, v) => toggle(k, v)} />
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <DropdownItem label="오버레이 위치" rgOptions={OV_POSITIONS} selectedOption={opt.overlay_position}
+              onChange={async (o) => setS(await setOption("overlay_position", o.data))} />
           </PanelSectionRow>
           <PanelSectionRow>
             <ToggleField label="아이콘으로 짧게" description="TDP·FAN 같은 글자 대신 아이콘(⚡ ❄ 🌡 🔋 등)을 써서 줄 길이를 약 40% 줄입니다."
@@ -1035,7 +1093,16 @@ function Content() {
   const changeTab = (t: Tab) => { lastTab = t; setTab(t); };
   const setS = setSettings as any;
 
+  const onButton = (e: any) => {
+    const b = e?.detail?.button;
+    if (b !== GamepadButton.BUMPER_LEFT && b !== GamepadButton.BUMPER_RIGHT) return;
+    const i = TAB_ORDER.indexOf(tab);
+    const n = TAB_ORDER[(i + (b === GamepadButton.BUMPER_RIGHT ? 1 : TAB_ORDER.length - 1)) % TAB_ORDER.length];
+    changeTab(n);
+  };
+
   return (
+    <Focusable onButtonDown={onButton} style={{ width: "100%" }}>
     <PanelSection>
       {/* Tabs first: the controller focuses the first focusable element, so the
           panel opens scrolled to the very top with the summary visible below. */}
@@ -1053,6 +1120,7 @@ function Content() {
       {tab === "tdp" && <TdpTab s={settings} st={status} history={history} setS={setS} />}
       {tab === "settings" && <SettingsTab s={settings} st={status} setS={setS} upd={upd} setUpd={setUpd} />}
     </PanelSection>
+    </Focusable>
   );
 }
 

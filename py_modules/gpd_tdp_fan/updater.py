@@ -24,6 +24,7 @@ import zipfile
 
 REPO = "sana2dang/gpd-tdp-fan"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+API_LIST = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 PLUGIN_NAME = "GPD TDP Fan"
 MAX_ZIP = 50 * 1024 * 1024
@@ -105,9 +106,33 @@ def fetch_latest(opener=None) -> dict:
     }
 
 
+def fetch_changelog(opener=None) -> list:
+    """Published (non-draft, non-prerelease) releases: [{version, tag, notes, published, url}], newest first."""
+    with _get(API_LIST, opener) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    out = []
+    for rel in data if isinstance(data, list) else []:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        ver = (rel.get("tag_name") or "").lstrip("vV")
+        if parse_version(ver) is None:
+            continue
+        out.append({"version": ver, "tag": rel.get("tag_name"), "notes": (rel.get("body") or "")[:4000],
+                    "published": (rel.get("published_at") or "")[:10], "url": rel.get("html_url") or RELEASES_PAGE})
+    out.sort(key=lambda x: parse_version(x["version"]), reverse=True)
+    return out
+
+
+def changelog_for(entries: list, current: str, latest: str) -> tuple:
+    """(new: releases newer than current up to latest, cur: the current version's entry or None)."""
+    new = [e for e in entries if newer(e["version"], current) and not newer(e["version"], latest)]
+    cur = next((e for e in entries if parse_version(e["version"]) == parse_version(current)), None)
+    return new, cur
+
+
 def check(current: str, opener=None) -> dict:
     out = {"current": current, "latest": None, "available": False, "notes": "", "html_url": RELEASES_PAGE,
-           "error": None, "checked_at": time.time(), "info": None}
+           "error": None, "checked_at": time.time(), "info": None, "changelog": [], "current_notes": None}
     try:
         info = fetch_latest(opener)
     except Exception as e:  # network down, 404 (no release yet), rate limit ...
@@ -117,6 +142,14 @@ def check(current: str, opener=None) -> dict:
         out["error"] = msg
         return out
     out.update(latest=info["version"], notes=info["notes"], html_url=info["html_url"], info=info)
+    try:
+        new, cur = changelog_for(fetch_changelog(opener), current, info["version"])
+    except Exception:
+        new, cur = [], None
+    if not new and newer(info["version"], current):
+        new = [{"version": info["version"], "tag": info["tag"], "notes": info["notes"],
+                "published": info["published"][:10], "url": info["html_url"]}]
+    out["changelog"], out["current_notes"] = new, cur
     out["available"] = bool(info["asset"]) and newer(info["version"], current)
     if newer(info["version"], current) and not info["asset"]:
         out["error"] = "새 릴리즈에 zip 파일이 없습니다"
