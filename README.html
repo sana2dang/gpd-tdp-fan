@@ -12,14 +12,14 @@
 </ul>
 <h2>화면 (예시)</h2>
 <blockquote>
-<p>아래 이미지는 실제 기기 스크린샷이 아니라, 플러그인 화면 구성을 재현한 <strong>예시 화면</strong>입니다. 그래프는 플러그인과 같은 코드로 그렸고, 수치는 예시 값입니다.</p>
+<p>아래 이미지는 실제 기기 스크린샷이 아니라, 플러그인 화면 구성을 재현한 <strong>예시 화면</strong>입니다. 그래프는 플러그인과 같은 계산식으로, 오버레이 글자는 플러그인 코드가 만든 그대로 그렸고, 수치는 예시 값입니다. (<code>python scripts/make_screenshots.py</code>로 다시 만들 수 있습니다)</p>
 </blockquote>
 <p>
 <img src="docs/screenshot-tdp.png" width="260" align="top" alt="TDP 탭: TDP 슬라이더, 빠른 선택, CPU 부스트, 적용 방식, SoC 전력 그래프">
 <img src="docs/screenshot-fan.png" width="260" align="top" alt="팬 탭: 팬 모드, 커브 그래프, 최근 5분 온도·RPM">
 <img src="docs/screenshot-settings.png" width="260" align="top" alt="설정 탭: 프로필, 오버레이, TDP 단축키">
 </p>
-<img src="docs/screenshot-overlay.png" width="790" alt="게임 중 성능 오버레이(레벨 1·2)에 TDP·SoC 전력·팬·온도·배터리 표시, 단축키로 TDP 변경 시 알림">
+<img src="docs/screenshot-overlay.png" width="790" alt="게임 중 성능 오버레이(레벨 1·2)에 TDP·SoC 전력·팬·온도·배터리·소모 전력·네트워크 표시, 단축키로 TDP 변경 시 알림">
 
 <p><strong>화면 구성</strong>: 스크롤을 줄이고 한눈에 보이도록 세 부분으로 나눴습니다.
 - <strong>탭 (맨 위)</strong>: <code>TDP</code> · <code>팬</code> · <code>설정</code> 중 하나만 펼쳐 보여줍니다. 처음엔 TDP 탭이 열리고, 이후엔 마지막에 본 탭을 기억합니다. 컨트롤러 <strong>L1 / R1</strong>로 탭을 넘길 수 있습니다. 탭이 맨 위에 있어서 컨트롤러로 메뉴를 열면 화면이 맨 위에서 시작합니다.

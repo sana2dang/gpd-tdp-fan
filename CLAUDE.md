@@ -30,6 +30,7 @@ It controls the fan (Handheld Daemon algorithm), sets TDP by talking to the AMD 
 | `src/index.tsx` | Whole UI (tabs TDP / 팬 / 설정, summary card, modals). `src/charts.tsx`: SVG graphs. |
 | `tests/` | Simulation tests (no hardware). `tests/run_all.py`. |
 | `scripts/make_release_zip.py` | Builds + verifies the release zip. |
+| `scripts/make_screenshots.py` | Regenerates the README example screens `docs/screenshot-*.png` (HTML mock-ups rendered by headless Chrome/Edge; Windows OK). Update its mock-ups when the UI changes. |
 
 ## Build / test / release
 ```bash
