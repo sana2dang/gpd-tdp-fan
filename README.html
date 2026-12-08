@@ -494,6 +494,13 @@
 <li>게임 감지는 주기적으로 확인하지 않고, Steam의 게임 실행·종료 알림을 받을 때만 동작합니다.</li>
 <li>HHD가 설치되어 있지 않으면 HHD 확인 작업을 건너뜁니다 (Bazzite 44 이상).</li>
 </ul>
+<h2>로그</h2>
+<p>기본으로 게임 전환, TDP 변경, 단축키 입력, 절전 후 패드 재연결, 업데이트 진행 등을 로그에 남깁니다.</p>
+<ul>
+<li>설정 탭 → 문제 해결 → <strong>상세 로그</strong>를 끄면 <strong>오류와 경고만</strong> 남깁니다(기본 켜짐). 문제를 알려 주실 때는 켠 상태의 로그가 필요합니다.</li>
+<li>부팅 초기 서비스와 재부팅 유지 서비스도 같은 설정을 따릅니다.</li>
+<li>플러그인 로그: <code>~/homebrew/logs/gpd-tdp-fan/</code> 또는 <code>journalctl -u plugin_loader -b --no-pager | grep -i gpd | tail -50</code></li>
+</ul>
 <h2>설치</h2>
 <ol>
 <li>Decky → 설정 → 일반 → <strong>개발자 모드</strong>를 켭니다.</li>
@@ -506,7 +513,7 @@
 - Decky 플러그인이 로드되면 제어를 넘겨받고(handoff) 서비스를 종료합니다. 넘겨받는 순간에 팬이 최대로 튀지 않습니다.
 - <strong>부팅 직후 초기 팬 속도</strong> (기본 0%): 팬 드라이버가 올라오면 온도 센서가 준비되기 전에 먼저 적용합니다. 센서가 준비되면 저장된 모드로 전환하고, 30초 안에 센서가 잡히지 않으면 EC 자동 제어로 되돌립니다.
 - 전원을 켜고 BIOS와 부팅 로고가 나오는 동안은 EC(펌웨어)가 팬을 제어하므로 소프트웨어로 제어할 수 없습니다.
-- 로그 확인: <code>journalctl -b -u gpd-tdp-fan-early</code></p>
+- 로그 확인: <code>journalctl -b -u gpd-tdp-fan-early</code> (상세 로그를 끄면 오류·경고만 남습니다)</p>
 <h2>재부팅 시 팬 상태 유지 (선택)</h2>
 <p>"<strong>재부팅 시 팬 상태 유지</strong>"를 켜면 <code>gpd-tdp-fan-shutdown.service</code>가 설치됩니다.
 - <strong>재부팅할 때만</strong> EC 자동으로 되돌리지 않고, "재부팅 중 팬 속도"(기본 40%, 최소 30%)의 수동 모드로 남겨 둡니다.

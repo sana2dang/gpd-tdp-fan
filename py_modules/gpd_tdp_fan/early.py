@@ -281,8 +281,21 @@ def _uptime() -> float:
         return -1.0
 
 
+def _setup_logging():
+    """Detailed logs, unless "debug_log" (상세 로그) is off in the saved settings: then warnings/errors only."""
+    debug = True
+    try:
+        with open(CONF_PATH) as f:
+            debug = bool(json.load(f).get("debug_log", True))
+    except Exception:
+        pass
+    logging.basicConfig(level=logging.INFO if debug else logging.WARNING,
+                        format="%(levelname)s: %(message)s", stream=sys.stdout)
+    logger.setLevel(logging.INFO if debug else logging.WARNING)
+
+
 def service_main():
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s", stream=sys.stdout)
+    _setup_logging()
     try:
         os.remove(HANDOFF)
     except FileNotFoundError:
@@ -378,7 +391,7 @@ def _is_reboot() -> bool:
 
 def shutdown_main():
     """ExecStop of gpd-tdp-fan-shutdown.service: leave the EC in manual mode."""
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s", stream=sys.stdout)
+    _setup_logging()
     from . import hw
     from .controller import _sanitize_settings
 

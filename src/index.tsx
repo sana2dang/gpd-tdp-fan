@@ -65,6 +65,7 @@ interface Options {
   hotkey_toast: boolean;
   hotkey_toast_ds: number;
   update_check: boolean;
+  debug_log: boolean;
   ov_tdp: boolean;
   ov_soc: boolean;
   ov_fan: boolean;
@@ -1167,6 +1168,12 @@ function SettingsTab({ s, st, setS, upd, setUpd }: { s: Settings; st: Status | n
         </PanelSectionRow>
       )}
       {st?.early_error && <Warn label="⚠ 서비스 설치 오류" desc={st.early_error} />}
+
+      <H>문제 해결</H>
+      <PanelSectionRow>
+        <ToggleField label="상세 로그" description="게임 전환, TDP 변경, 단축키 입력 등을 로그에 남깁니다. 끄면 오류·경고만 남깁니다."
+          checked={opt.debug_log} onChange={(v) => toggle("debug_log", v)} />
+      </PanelSectionRow>
 
       <UpdateSection opt={opt} upd={upd} setUpd={setUpd} toggle={(k, v) => toggle(k, v)} />
     </>

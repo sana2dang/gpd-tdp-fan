@@ -97,6 +97,7 @@ DEFAULT_SETTINGS = {
     "hotkey_toast": True,
     "hotkey_toast_ds": 10,   # toast duration, 0.1 s units
     "update_check": True,     # check GitHub releases for a new version
+    "debug_log": True,        # detailed (INFO) log lines; off = warnings/errors only
 }
 
 OPTION_RANGES = {
@@ -109,12 +110,18 @@ OPTION_RANGES = {
 }
 BOOL_OPTIONS = ("failsafe", "stall_check", "watchdog", "early_boot", "keep_on_shutdown",
                 "overlay", "overlay_lv1", "overlay_lv2", "overlay_lv3", "overlay_large", "overlay_icons",
-                "hotkey", "hotkey_toast", "update_check")
+                "hotkey", "hotkey_toast", "update_check", "debug_log")
 OVERLAY_ITEM_OPTIONS = tuple("ov_" + k for k in overlay_mod.ITEM_KEYS)
 BOOL_OPTIONS = BOOL_OPTIONS + OVERLAY_ITEM_OPTIONS
 OVERLAY_OPTIONS = ("overlay", "overlay_lv1", "overlay_lv2", "overlay_lv3", "overlay_large") + OVERLAY_ITEM_OPTIONS
 CHOICE_OPTIONS: dict = {}
 HOTKEY_KEYS = ("hotkey_mods", "hotkey_inc", "hotkey_dec", "ov_order")
+
+
+def apply_log_level(settings) -> None:
+    """Detailed (INFO) log lines unless the user turned "debug_log" off; then warnings and errors."""
+    logger.setLevel(logging.INFO if settings.get("debug_log", True) else logging.WARNING)
+
 
 REASSERT_T = 2.0        # re-check pwm_enable (e.g. after suspend/resume, or HHD)
 ERROR_BACKOFF_T = 5.0
@@ -289,6 +296,7 @@ class FanController:
         self.runtime_dir = runtime_dir
         self.home = home
         self.settings = self._load()
+        apply_log_level(self.settings)
         self.info, self.error = hw.get_fan_info()
         if self.info:
             logger.info(
@@ -560,6 +568,8 @@ class FanController:
     def set_option(self, key: str, value):
         if key in BOOL_OPTIONS:
             self.settings[key] = bool(value)
+            if key == "debug_log":
+                apply_log_level(self.settings)
             if key in OVERLAY_OPTIONS:
                 self.overlay_sync()
         elif key in OPTION_RANGES:

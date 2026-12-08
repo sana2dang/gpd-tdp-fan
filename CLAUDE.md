@@ -11,6 +11,7 @@ It controls the fan (Handheld Daemon algorithm), sets TDP by talking to the AMD 
 - Every document gets **both `.md` and `.html`** (README.md + README.html are kept in sync by hand; there is no generator).
 - The owner tests on the real device and reports back. You cannot run anything on the device: for diagnostics, give exact commands, e.g.
   `journalctl -u plugin_loader -b --no-pager | grep -i gpd | tail -50`
+  Detailed (INFO) logs are on by default; if the user turned off 설정 → 문제 해결 → **상세 로그** (`debug_log`), only warnings/errors are logged, so ask them to turn it back on first. All plugin code logs through the `gpd_tdp_fan` logger (`log` in `main.py`), whose level follows that setting (`controller.apply_log_level`, `early._setup_logging`).
 - Use git identity `sana2dang <sana2dang@users.noreply.github.com>` in this repo (the PC also has a company GitHub account; never use it here).
 
 ## Layout

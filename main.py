@@ -11,8 +11,9 @@ from gpd_tdp_fan import hotkey
 from gpd_tdp_fan import updater
 
 ctl.logger.handlers = decky.logger.handlers
-ctl.logger.setLevel(logging.INFO)
+ctl.logger.setLevel(logging.INFO)  # the settings may lower it ("상세 로그" off)
 ctl.logger.propagate = False  # avoid duplicate log lines
+log = ctl.logger  # all plugin messages follow the "debug_log" setting
 
 SERVICE_OPTIONS = ("early_boot", "keep_on_shutdown", "watchdog")
 
@@ -47,7 +48,7 @@ class Plugin:
             if not os.path.exists(new) and os.path.exists(old):
                 os.makedirs(decky.DECKY_PLUGIN_SETTINGS_DIR, exist_ok=True)
                 shutil.copy2(old, new)
-                decky.logger.info("Migrated settings from %s", old)
+                log.info("Migrated settings from %s", old)
                 break
 
     async def _main(self):
@@ -57,31 +58,31 @@ class Plugin:
             runtime_dir=decky.DECKY_PLUGIN_RUNTIME_DIR, home=decky.DECKY_USER_HOME,
         )
         if Plugin.fan.hhd:
-            decky.logger.info("Handheld Daemon is running (fan mode: %s)", Plugin.fan.hhd_mode)
+            log.info("Handheld Daemon is running (fan mode: %s)", Plugin.fan.hhd_mode)
 
         try:
             early.remove_legacy()
         except Exception as e:
-            decky.logger.error("Legacy cleanup failed: %s", e)
+            log.error("Legacy cleanup failed: %s", e)
         Plugin.legacy_plugin = [
             name for d, name in (("gpd-fan", "GPD Fan"), ("hhd-fan", "HHD Fan"))
             if os.path.isdir(os.path.join(decky.DECKY_HOME, "plugins", d))
         ]
         if Plugin.legacy_plugin:
-            decky.logger.warning("Older plugin(s) still installed: %s; uninstall them.", Plugin.legacy_plugin)
+            log.warning("Older plugin(s) still installed: %s; uninstall them.", Plugin.legacy_plugin)
 
         # Sync helper services (also refreshes their files after plugin updates)
         try:
             early.sync(Plugin.fan.settings)
         except Exception as e:
             Plugin.early_error = str(e)
-            decky.logger.error("Service sync failed: %s", e)
+            log.error("Service sync failed: %s", e)
 
         # Take over from the early-boot service without dropping to EC/full speed
         try:
             early.handoff()
         except Exception as e:
-            decky.logger.error("Handoff failed: %s", e)
+            log.error("Handoff failed: %s", e)
 
         Plugin.task = asyncio.get_event_loop().create_task(Plugin.fan.run())
 
@@ -94,9 +95,9 @@ class Plugin:
             try:
                 res = Plugin.fan.tdp_step(delta)
             except Exception as e:
-                decky.logger.error("Hotkey TDP step failed: %s", e)
+                log.error("Hotkey TDP step failed: %s", e)
                 return
-            decky.logger.info("Hotkey: TDP %+d -> %dW (%s)", delta, res["watts"], res["scope"])
+            log.info("Hotkey: TDP %+d -> %dW (%s)", delta, res["watts"], res["scope"])
             if Plugin.fan.settings.get("hotkey_toast", True):
                 res["toast_ms"] = Plugin.fan.settings.get("hotkey_toast_ds", 10) * 100
                 asyncio.get_event_loop().create_task(decky.emit("tdp_hotkey", res))
@@ -105,7 +106,7 @@ class Plugin:
         Plugin.hk_task = asyncio.get_event_loop().create_task(Plugin.hk.run())
         Plugin.upd_task = asyncio.get_event_loop().create_task(Plugin._update_loop())
         Plugin._note_version()
-        decky.logger.info("GPD TDP Fan plugin started")
+        log.info("GPD TDP Fan plugin started")
 
     async def _unload(self):
         if Plugin.upd_task:
@@ -130,7 +131,7 @@ class Plugin:
                 Plugin.fan._save_now()
             except Exception:
                 pass
-        decky.logger.info("GPD TDP Fan plugin unloaded")
+        log.info("GPD TDP Fan plugin unloaded")
 
     async def _uninstall(self):
         if Plugin.fan:
@@ -141,11 +142,11 @@ class Plugin:
             overlay_mod.StatusWriter().clear()
             overlay_mod.sync(decky.DECKY_USER_HOME, [])
         except Exception as e:
-            decky.logger.error("Overlay removal failed: %s", e)
+            log.error("Overlay removal failed: %s", e)
         try:
             early.uninstall()
         except Exception as e:
-            decky.logger.error("Service removal failed: %s", e)
+            log.error("Service removal failed: %s", e)
 
     # ---- state ----
     async def get_settings(self):
@@ -234,9 +235,9 @@ class Plugin:
         res = await asyncio.get_event_loop().run_in_executor(None, updater.check, Plugin._version())
         Plugin.update = res
         if res.get("error"):
-            decky.logger.info("Update check: %s", res["error"])
+            log.info("Update check: %s", res["error"])
         elif res.get("available"):
-            decky.logger.info("Update available: %s -> %s", res["current"], res["latest"])
+            log.info("Update available: %s -> %s", res["current"], res["latest"])
         return res
 
     @staticmethod
@@ -250,7 +251,7 @@ class Plugin:
                         Plugin.update_notified = res["latest"]
                         await decky.emit("update_available", {"current": res["current"], "latest": res["latest"]})
                 except Exception as e:
-                    decky.logger.error("Update check failed: %s", e)
+                    log.error("Update check failed: %s", e)
             await asyncio.sleep(Plugin.UPDATE_INTERVAL)
 
     @staticmethod
@@ -265,7 +266,7 @@ class Plugin:
             prev = ""
         if prev and prev != cur and updater.newer(cur, prev):
             Plugin.just_updated = prev
-            decky.logger.info("Updated %s -> %s", prev, cur)
+            log.info("Updated %s -> %s", prev, cur)
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:
@@ -305,7 +306,7 @@ class Plugin:
             return {"ok": False, "error": "이미 업데이트 중입니다"}
         Plugin.updating = True
         Plugin.stage = {"stage": "download", "done": 0, "total": 0, "version": info["version"]}
-        decky.logger.info("Updating %s -> %s", Plugin._version(), info["version"])
+        log.info("Updating %s -> %s", Plugin._version(), info["version"])
 
         def progress(stage, done, total):
             Plugin.stage = {"stage": stage, "done": done, "total": total, "version": info["version"]}
@@ -316,11 +317,11 @@ class Plugin:
         finally:
             Plugin.updating = False
         if res["ok"]:
-            decky.logger.info("Update installed, restarting Decky in %.0fs", Plugin.RESTART_DELAY)
+            log.info("Update installed, restarting Decky in %.0fs", Plugin.RESTART_DELAY)
             Plugin.stage = {"stage": "restart", "done": 0, "total": 0, "version": info["version"]}
             asyncio.get_event_loop().call_later(Plugin.RESTART_DELAY, updater.restart_decky)
         else:
-            decky.logger.error("Update failed: %s", res["error"])
+            log.error("Update failed: %s", res["error"])
             Plugin.stage = {"stage": "error", "error": res["error"], "version": info["version"]}
         return res
 
@@ -361,7 +362,7 @@ class Plugin:
                 Plugin.early_error = None
             except Exception as e:
                 Plugin.early_error = str(e)
-                decky.logger.error("Service sync failed (%s=%s): %s", key, value, e)
+                log.error("Service sync failed (%s=%s): %s", key, value, e)
                 Plugin.fan.set_option(key, prev)
                 try:
                     early.sync(Plugin.fan.settings)
